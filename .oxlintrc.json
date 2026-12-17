@@ -1,0 +1,42 @@
+{
+  "$schema": "./node_modules/oxlint/configuration_schema.json",
+  "plugins": ["eslint", "typescript", "unicorn", "oxc", "import", "react", "react-perf", "jsx-a11y"],
+  "categories": {
+    "correctness": "error",
+    "suspicious": "error",
+    "pedantic": "error",
+    "perf": "error"
+  },
+  "options": {
+    "typeAware": true,
+    "typeCheck": true,
+    "denyWarnings": true,
+    "reportUnusedDisableDirectives": "error"
+  },
+  "env": { "browser": true, "es2024": true },
+  "rules": {
+    // The automatic JSX runtime makes the React import unnecessary.
+    "react/react-in-jsx-scope": "off",
+    // Inline handlers on DOM elements are cheap; memoized components receive stable props instead.
+    "react-perf/jsx-no-new-function-as-prop": "off",
+    // Flags nearly every DOM and React type, which are mutable by declaration.
+    "typescript/prefer-readonly-parameter-types": "off",
+    // Size limits push related code apart; co-location wins here.
+    "max-lines": "off",
+    "max-lines-per-function": "off",
+    // getElementById is the faster lookup for an id.
+    "unicorn/prefer-query-selector": "off",
+    // TypeScript's noImplicitReturns covers this and understands exhaustive switches.
+    "consistent-return": "off",
+    "typescript/no-confusing-void-expression": ["error", { "ignoreArrowShorthand": true }],
+    "import/no-unassigned-import": ["error", { "allow": ["**/*.css"] }],
+    "typescript/no-floating-promises": [
+      "error",
+      {
+        "allowForKnownSafeCalls": [
+          { "from": "package", "package": "node:test", "name": ["describe", "suite", "test", "it"] }
+        ]
+      }
+    ]
+  }
+}
