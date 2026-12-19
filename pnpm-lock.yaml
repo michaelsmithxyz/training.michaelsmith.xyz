@@ -20,6 +20,9 @@ importers:
 
   apps/frontend:
     dependencies:
+      '@michaelsmithxyz/training-model':
+        specifier: workspace:*
+        version: link:../../packages/model
       '@stylexjs/stylex':
         specifier: ^0.19.2
         version: 0.19.2
@@ -48,6 +51,15 @@ importers:
       vite:
         specifier: ^8.4.4
         version: 8.4.4(@types/node@26.6.12)
+
+  packages/model:
+    devDependencies:
+      '@types/node':
+        specifier: ^26.6.12
+        version: 26.6.12
+      typescript:
+        specifier: ^7.0.2
+        version: 7.0.2
 
 packages:
 

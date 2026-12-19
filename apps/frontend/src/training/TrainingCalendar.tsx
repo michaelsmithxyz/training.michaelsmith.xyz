@@ -1,9 +1,4 @@
-import * as stylex from '@stylexjs/stylex';
-import { memo, useMemo, useRef, useState, type Dispatch } from 'react';
-
 import {
-  DAY_INDEXES,
-  EMPTY_WEEK,
   formatDistance,
   formatUsDate,
   isoWeekKey,
@@ -11,12 +6,19 @@ import {
   isoWeeksInYear,
   mondayOf,
   parseDistance,
+  type IsoWeekKey,
+} from '@michaelsmithxyz/training-model';
+import * as stylex from '@stylexjs/stylex';
+import { memo, useMemo, useRef, useState, type Dispatch } from 'react';
+
+import {
+  DAY_INDEXES,
+  EMPTY_WEEK,
   parseWorkoutType,
   weekTotal,
   WORKOUT_TYPES,
   type DayEntry,
   type DayIndex,
-  type IsoWeekKey,
   type TrainingLog,
   type TrainingLogAction,
   type WeekEntry,

@@ -1,13 +1,6 @@
-import {
-  addWeeks,
-  isoWeekKey,
-  type DayEntry,
-  type IsoWeek,
-  type IsoWeekKey,
-  type TrainingLog,
-  type WeekEntry,
-  type WorkoutType,
-} from './training/model.ts';
+import { addWeeks, isoWeekKey, type IsoWeek, type IsoWeekKey } from '@michaelsmithxyz/training-model';
+
+import { type DayEntry, type TrainingLog, type WeekEntry, type WorkoutType } from './training/model.ts';
 
 type Day = readonly [distance: number | null, workout?: WorkoutType | null, note?: string];
 type SampleWeek = { days: readonly [Day, Day, Day, Day, Day, Day, Day]; notes?: string };
