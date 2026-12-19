@@ -86,3 +86,19 @@ export const ActionPageSchema = z.strictObject({
 
 export type ActionPage = z.output<typeof ActionPageSchema>;
 export type LoggedAction = ActionPage['actions'][number];
+
+/**
+ * Validates the `POST /actions` response: one result per action handled, in the order posted. `applied`
+ * and `duplicate` carry the action's seq in the log; `duplicate` means an earlier request already applied
+ * an action with the same id. A batch stops at its first `rejected` action, so the results can end early.
+ */
+export const ActionResultsSchema = z.strictObject({
+  results: z.array(
+    z.discriminatedUnion('status', [
+      z.strictObject({ id: z.string(), status: z.enum(['applied', 'duplicate']), seq: Seq }),
+      z.strictObject({ id: z.string(), status: z.literal('rejected'), reason: z.string() }),
+    ]),
+  ),
+});
+
+export type ActionResult = z.output<typeof ActionResultsSchema>['results'][number];

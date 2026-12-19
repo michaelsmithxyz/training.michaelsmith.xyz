@@ -7,6 +7,7 @@ import {
   noteKey,
   type Action,
   type ActionPage,
+  type ActionResult,
   type Note,
   type Session,
   type SessionDetail,
@@ -28,14 +29,6 @@ import {
   type WorkoutTypeRow,
 } from './rows.ts';
 import { migrate } from './schema.ts';
-
-/**
- * The outcome of one action in a batch. `applied` and `duplicate` carry the action's position in the
- * log; `duplicate` means an earlier request already applied an action with the same id.
- */
-export type ActionResult =
-  | { readonly id: string; readonly status: 'applied' | 'duplicate'; readonly seq: number }
-  | { readonly id: string; readonly status: 'rejected'; readonly reason: string };
 
 /** One athlete's training log, stored in the Durable Object's SQLite database. */
 export class TrainingLog extends DurableObject<Env> {
@@ -144,7 +137,7 @@ function applyAction(storage: DurableObjectStorage, action: Action): ActionResul
           action.name,
           action.version,
           JSON.stringify(action.args),
-          JSON.stringify(inverse),
+          inverse === null ? null : JSON.stringify(inverse),
           action.createdAt,
           new Date().toISOString(),
         )
@@ -214,6 +207,14 @@ function loadAffectedRows(sql: SqlStorage, action: Action): TrainingState {
     case 'deleteWorkoutType':
       // The foreign key from session_detail rejects deleting a type that any detail uses.
       return partialState({ workoutTypes: selectWorkoutTypes(sql, 'id = ?', action.args.id) });
+    case 'importSheet':
+      // The import needs every workout type to check ids and names, and any one session or note to
+      // reject a log that already has history; every session it creates is new.
+      return partialState({
+        workoutTypes: selectWorkoutTypes(sql, 'TRUE'),
+        sessions: selectSessions(sql, 'TRUE LIMIT 1'),
+        notes: selectNotes(sql, 'TRUE LIMIT 1'),
+      });
   }
 }
 

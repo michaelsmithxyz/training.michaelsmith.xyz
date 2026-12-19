@@ -43,7 +43,7 @@ export interface YearTab {
 }
 
 /** Workout type ids seeded by the api's first migration. */
-const SEEDED_TYPE_IDS: ReadonlySet<string> = new Set([
+export const SEEDED_TYPE_IDS: ReadonlySet<string> = new Set([
   'easy',
   'threshold',
   'long',

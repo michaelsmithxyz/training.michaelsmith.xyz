@@ -3,6 +3,7 @@ import {
   detailKey,
   noteKey,
   type Action,
+  type ActionResult,
   type ActionBody,
   type TrainingState,
 } from '@michaelsmithxyz/training-model';
@@ -20,7 +21,6 @@ import {
   type SessionRow,
   type WorkoutTypeRow,
 } from '../src/rows.ts';
-import type { ActionResult } from '../src/training-log.ts';
 
 const log = () => env.TRAINING_LOG.get(env.TRAINING_LOG.idFromName(env.DEV_ATHLETE_ID));
 
@@ -180,7 +180,7 @@ describe('POST /actions', () => {
     ];
 
     const initial = await readState();
-    const inverses: ActionBody[] = [];
+    const inverses: (ActionBody | null)[] = [];
     let expected = initial;
     for (const action of script) {
       const applied = apply(expected, action);

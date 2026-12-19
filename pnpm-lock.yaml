@@ -30,6 +30,9 @@ importers:
       '@cloudflare/vitest-plugin':
         specifier: ^1.13.0
         version: 1.13.0(@types/node@26.6.12)(vitest@5.1.2(@types/node@26.6.12)(vite@8.4.4(@types/node@26.6.12)(esbuild@0.28.2)))
+      '@michaelsmithxyz/training-import':
+        specifier: workspace:*
+        version: link:../import
       typescript:
         specifier: ^7.0.2
         version: 7.0.2

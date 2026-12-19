@@ -6,7 +6,10 @@ import {
   SPORTS,
   detailKey,
   noteKey,
+  type DetailKey,
   type DetailKind,
+  type Note,
+  type NoteKey,
   type Session,
   type SessionDetail,
   type TrainingState,
@@ -25,6 +28,22 @@ const DetailFields = z.strictObject({
   source: z.optional(z.string()),
   externalId: z.optional(z.nullable(z.string())),
 });
+
+const NewSession = z.strictObject({
+  id: Id,
+  date: z.iso.date(),
+  position: z.int(),
+  sport: z.optional(z.enum(SPORTS)),
+  skipped: z.optional(z.boolean()),
+  notes: z.optional(z.string()),
+  planned: z.optional(DetailFields),
+  actual: z.optional(DetailFields),
+});
+
+const weekNoteOnMonday = z.refine<{ scope: string; date: string }>(
+  (note) => note.scope !== 'week' || isMonday(note.date),
+  { message: 'A week note must use the Monday that starts the week', path: ['date'] },
+);
 
 function actionSchema<const Name extends string, const Version extends number, const Args extends z.ZodMiniType>(
   name: Name,
@@ -46,20 +65,7 @@ function actionSchema<const Name extends string, const Version extends number, c
  * same name.
  */
 export const ActionSchema = z.discriminatedUnion('name', [
-  actionSchema(
-    'createSession',
-    1,
-    z.strictObject({
-      id: Id,
-      date: z.iso.date(),
-      position: z.int(),
-      sport: z.optional(z.enum(SPORTS)),
-      skipped: z.optional(z.boolean()),
-      notes: z.optional(z.string()),
-      planned: z.optional(DetailFields),
-      actual: z.optional(DetailFields),
-    }),
-  ),
+  actionSchema('createSession', 1, NewSession),
   actionSchema(
     'patchSession',
     1,
@@ -84,12 +90,7 @@ export const ActionSchema = z.discriminatedUnion('name', [
   actionSchema(
     'setNote',
     1,
-    z.strictObject({ scope: z.enum(NOTE_SCOPES), date: z.iso.date(), body: z.string() }).check(
-      z.refine((args) => args.scope !== 'week' || isMonday(args.date), {
-        message: 'A week note must use the Monday that starts the week',
-        path: ['date'],
-      }),
-    ),
+    z.strictObject({ scope: z.enum(NOTE_SCOPES), date: z.iso.date(), body: z.string() }).check(weekNoteOnMonday),
   ),
   actionSchema(
     'upsertWorkoutType',
@@ -104,6 +105,27 @@ export const ActionSchema = z.discriminatedUnion('name', [
     }),
   ),
   actionSchema('deleteWorkoutType', 1, z.strictObject({ id: Id })),
+  actionSchema(
+    'importSheet',
+    1,
+    z.strictObject({
+      workoutTypes: z.array(
+        z.strictObject({
+          id: Id,
+          name: z.string().check(z.minLength(1)),
+          sortOrder: z.int(),
+          color: z.optional(z.nullable(z.string())),
+          hidden: z.optional(z.boolean()),
+        }),
+      ),
+      sessions: z.array(NewSession),
+      notes: z.array(
+        z
+          .strictObject({ scope: z.enum(NOTE_SCOPES), date: z.iso.date(), body: z.string().check(z.minLength(1)) })
+          .check(weekNoteOnMonday),
+      ),
+    }),
+  ),
 ]);
 
 function isMonday(date: string): boolean {
@@ -129,8 +151,8 @@ export class ApplyError extends Error {
 
 export interface Applied {
   readonly state: TrainingState;
-  /** Applying this to `state` restores the state `apply` received. */
-  readonly inverse: ActionBody;
+  /** Applying this to `state` restores the state `apply` received; null when the action can't be undone. */
+  readonly inverse: ActionBody | null;
 }
 
 /**
@@ -158,28 +180,40 @@ export function apply(state: TrainingState, action: ActionBody): Applied {
       return upsertWorkoutType(state, action.args);
     case 'deleteWorkoutType':
       return deleteWorkoutType(state, action.args);
+    case 'importSheet':
+      return importSheet(state, action.args);
   }
 }
 
 function createSession(state: TrainingState, args: ActionArgs<'createSession'>): Applied {
-  if (state.sessions.has(args.id)) throw new ApplyError(`Session ${args.id} already exists`);
-  const session: Session = {
+  const sessions = new Map(state.sessions);
+  const details = new Map(state.details);
+  addSession(sessions, details, args);
+  return {
+    state: { ...state, sessions, details },
+    inverse: { name: 'deleteSession', version: 1, args: { id: args.id } },
+  };
+}
+
+/** Adds a session and its details to the maps, throwing ApplyError if the session id is taken. */
+function addSession(
+  sessions: Map<string, Session>,
+  details: Map<DetailKey, SessionDetail>,
+  args: ActionArgs<'createSession'>,
+): void {
+  if (sessions.has(args.id)) throw new ApplyError(`Session ${args.id} already exists`);
+  sessions.set(args.id, {
     id: args.id,
     date: args.date,
     position: args.position,
     sport: args.sport ?? 'run',
     skipped: args.skipped ?? false,
     notes: args.notes ?? '',
-  };
-  const details = new Map(state.details);
+  });
   for (const kind of DETAIL_KINDS) {
     const fields = args[kind];
     if (fields) details.set(detailKey(args.id, kind), patchRow(emptyDetail(args.id, kind), fields).next);
   }
-  return {
-    state: { ...state, sessions: new Map(state.sessions).set(args.id, session), details },
-    inverse: { name: 'deleteSession', version: 1, args: { id: args.id } },
-  };
 }
 
 function patchSession(state: TrainingState, args: ActionArgs<'patchSession'>): Applied {
@@ -373,6 +407,42 @@ function deleteWorkoutType(state: TrainingState, args: ActionArgs<'deleteWorkout
     state: { ...state, workoutTypes },
     inverse: { name: 'upsertWorkoutType', version: 1, args: { ...existing } },
   };
+}
+
+/**
+ * Loads a sheet's history into a log that has no sessions or notes yet, creating its extra workout types
+ * first. The import starts the log's history, so it has no inverse: to redo an import, start over with an
+ * empty log.
+ */
+function importSheet(state: TrainingState, args: ActionArgs<'importSheet'>): Applied {
+  if (state.sessions.size > 0 || state.notes.size > 0) {
+    throw new ApplyError('A sheet can only be imported into a log with no sessions or notes');
+  }
+  const workoutTypes = new Map(state.workoutTypes);
+  for (const type of args.workoutTypes) {
+    if (workoutTypes.has(type.id)) throw new ApplyError(`Workout type ${type.id} already exists`);
+    for (const other of workoutTypes.values()) {
+      if (other.name === type.name) throw new ApplyError(`Workout type ${other.id} is already named ${type.name}`);
+    }
+    workoutTypes.set(type.id, {
+      id: type.id,
+      name: type.name,
+      sortOrder: type.sortOrder,
+      color: type.color ?? null,
+      hidden: type.hidden ?? false,
+      archivedAt: null,
+    });
+  }
+  const sessions = new Map<string, Session>();
+  const details = new Map<DetailKey, SessionDetail>();
+  for (const session of args.sessions) addSession(sessions, details, session);
+  const notes = new Map<NoteKey, Note>();
+  for (const note of args.notes) {
+    const key = noteKey(note.scope, note.date);
+    if (notes.has(key)) throw new ApplyError(`The import has two ${note.scope} notes on ${note.date}`);
+    notes.set(key, note);
+  }
+  return { state: { workoutTypes, sessions, details, notes }, inverse: null };
 }
 
 function requireSession(state: TrainingState, id: string): Session {

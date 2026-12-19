@@ -9,6 +9,7 @@ import {
   diff,
   noteKey,
   parseAction,
+  type ActionArgs,
   type ActionBody,
   type Session,
   type TrainingState,
@@ -69,6 +70,7 @@ function assertInverseRestores(state: TrainingState, action: ActionBody): Traini
   const original = structuredClone(state);
   const applied = apply(state, action);
   assert.deepEqual(state, original);
+  assert.ok(applied.inverse, `${action.name} should have an inverse`);
 
   const stored: unknown = JSON.parse(
     JSON.stringify({ id: 'undo-1', createdAt: '2026-03-04T12:00:00Z', ...applied.inverse }),
@@ -464,4 +466,67 @@ test('workout type upserts that would break the table constraints throw ApplyErr
     () => apply(withEasy, { name: 'deleteWorkoutType', version: 1, args: { id: 'type-threshold' } }),
     ApplyError,
   );
+});
+
+const sheetImport = {
+  name: 'importSheet',
+  version: 1,
+  args: {
+    workoutTypes: [{ id: 'type-tempo', name: 'TEMPO', sortOrder: 1 }],
+    sessions: [
+      { id: 'session-1', date: '2026-03-03', position: 0, planned: { typeId: 'type-threshold', distanceM: 16_093.44 } },
+      { id: 'session-2', date: '2026-03-04', position: 0, planned: { typeId: 'type-tempo', durationS: 1500 } },
+    ],
+    notes: [
+      { scope: 'week', date: '2026-03-02', body: 'Seattle Tues - Friday' },
+      { scope: 'day', date: '2026-03-05', body: 'Travel' },
+    ],
+  },
+} satisfies ActionBody;
+
+test('importing a sheet creates its workout types, sessions, details, and notes, and has no inverse', () => {
+  const start: TrainingState = { ...EMPTY_STATE, workoutTypes: plannedOnly.workoutTypes };
+  const { state, inverse } = apply(start, sheetImport);
+
+  assert.equal(inverse, null);
+  assert.deepEqual(state.workoutTypes.get('type-tempo'), {
+    id: 'type-tempo',
+    name: 'TEMPO',
+    color: null,
+    hidden: false,
+    sortOrder: 1,
+    archivedAt: null,
+  });
+  assert.equal(state.workoutTypes.get('type-threshold'), threshold);
+  assert.deepEqual(state.sessions.get('session-1'), tuesday);
+  assert.deepEqual(state.details.get(detailKey('session-1', 'planned')), { ...tuesdayPlan, description: null });
+  assert.deepEqual(state.details.get(detailKey('session-2', 'planned'))?.durationS, 1500);
+  assert.equal(state.details.size, 2);
+  assert.deepEqual(state.notes.get(noteKey('week', '2026-03-02'))?.body, 'Seattle Tues - Friday');
+  assert.deepEqual(state.notes.get(noteKey('day', '2026-03-05'))?.body, 'Travel');
+});
+
+test('importing a sheet is rejected unless the log has no sessions or notes and every id is new', () => {
+  const start: TrainingState = { ...EMPTY_STATE, workoutTypes: plannedOnly.workoutTypes };
+  const rejects = (state: TrainingState, args: Partial<ActionArgs<'importSheet'>>) =>
+    assert.throws(() => apply(state, { ...sheetImport, args: { ...sheetImport.args, ...args } }), ApplyError);
+
+  rejects(plannedOnly, {});
+  rejects(
+    { ...start, notes: new Map([[noteKey('day', '2026-01-01'), { scope: 'day', date: '2026-01-01', body: 'x' }]]) },
+    {},
+  );
+  rejects(start, { workoutTypes: [{ id: 'type-threshold', name: 'THRESHOLD 2', sortOrder: 1 }] });
+  rejects(start, { workoutTypes: [{ id: 'type-other', name: 'THRESHOLD', sortOrder: 1 }] });
+  rejects(start, { sessions: [...sheetImport.args.sessions, { id: 'session-1', date: '2026-03-06', position: 0 }] });
+  rejects(start, { notes: [...sheetImport.args.notes, { scope: 'day', date: '2026-03-05', body: 'Weather' }] });
+});
+
+test('parseAction validates an import, including its week notes', () => {
+  const action = { id: 'import-1', createdAt: '2026-12-19T12:00:00Z', ...sheetImport };
+  assert.ok(parseAction(action).success);
+  const badNote = { scope: 'week', date: '2026-03-03', body: 'Not a Monday' };
+  assert.equal(parseAction({ ...action, args: { ...action.args, notes: [badNote] } }).success, false);
+  const emptyNote = { scope: 'day', date: '2026-03-03', body: '' };
+  assert.equal(parseAction({ ...action, args: { ...action.args, notes: [emptyNote] } }).success, false);
 });

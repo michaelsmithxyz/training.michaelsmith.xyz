@@ -5,6 +5,7 @@ import {
   apply,
   stateFromSnapshot,
   type Action,
+  type ActionResult,
   type LoggedAction,
   type Snapshot,
   type TrainingState,
@@ -13,7 +14,6 @@ import { env } from 'cloudflare:workers';
 import { describe, expect, it } from 'vitest';
 
 import worker from '../src/index.ts';
-import type { ActionResult } from '../src/training-log.ts';
 
 const IncomingRequest = Request<unknown, IncomingRequestCfProperties>;
 
