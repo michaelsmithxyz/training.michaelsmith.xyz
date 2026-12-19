@@ -17,7 +17,8 @@ function App() {
 }
 
 engine.start();
-// Pulls edits made on other devices as soon as the page is back in use or the network returns.
+// Sends pending edits and pulls edits made on other devices as soon as the page is back in use or the
+// network returns, without waiting out a retry delay.
 for (const event of ['focus', 'online'] as const) window.addEventListener(event, () => void engine.sync());
 document.addEventListener('visibilitychange', () => {
   if (document.visibilityState === 'visible') void engine.sync();

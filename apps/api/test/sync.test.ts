@@ -2,10 +2,13 @@ import {
   ActionPageSchema,
   ActionResultsSchema,
   SyncEngine,
+  TransportError,
   uuidv7,
   type Action,
   type ActionBody,
   type ActionResult,
+  type SyncRecords,
+  type SyncStore,
   type SyncTransport,
 } from '@michaelsmithxyz/training-model';
 import { env } from 'cloudflare:workers';
@@ -187,5 +190,133 @@ describe('SyncEngine against the Worker', () => {
     expect(view).toMatchObject({ status: 'synced', pending: 0, problems: [] });
     expect(view.state?.notes.get('week/2026-12-14')?.body).toBe('Left 4th metatarsal');
     expect(view.state).toEqual(await serverState(athlete));
+  });
+});
+
+/** Keeps the engine's records in memory, copied the way IndexedDB copies them. */
+class MemoryStore implements SyncStore {
+  records: { confirmed?: unknown; outbox?: unknown } = {};
+
+  load() {
+    return Promise.resolve(structuredClone(this.records));
+  }
+
+  save(records: SyncRecords) {
+    this.records = { ...this.records, ...structuredClone(records) };
+    return Promise.resolve();
+  }
+}
+
+/** The Worker transport, with a switch that makes every request fail the way `fetch` does offline. */
+function network(athlete: string) {
+  const real = transport(athlete);
+  const net = { online: true, transport: real };
+  const reach = <T>(request: () => Promise<T>) =>
+    net.online ? request() : Promise.reject(new TransportError('offline', 'Failed to fetch'));
+  net.transport = {
+    snapshot: (from, to) => reach(() => real.snapshot(from, to)),
+    pullActions: (since) => reach(() => real.pullActions(since)),
+    postActions: (actions) => reach(() => real.postActions(actions)),
+  };
+  return net;
+}
+
+async function loggedIds(athlete: string): Promise<string[]> {
+  const log = ActionPageSchema.parse(await call(athlete, '/actions?since=0'));
+  return log.actions.map(({ action }) => action.id);
+}
+
+describe('SyncEngine with a store', () => {
+  it('keeps edits made offline across a reload and sends them when the connection returns', async () => {
+    const athlete = 'offline-reload';
+    const net = network(athlete);
+    const store = new MemoryStore();
+    const before = new SyncEngine(net.transport, store);
+    await before.sync();
+
+    net.online = false;
+    before.dispatch([createRun('run', '2026-12-14', 0, 6)]);
+    before.dispatch([setNote('week', '2026-12-14', 'Seattle Tues - Friday')]);
+    await before.sync();
+    expect(before.getView()).toMatchObject({ status: 'offline', pending: 2 });
+
+    // A reload while still offline shows the same edits from the store alone.
+    const after = new SyncEngine(net.transport, store);
+    await after.sync();
+    expect(after.getView()).toMatchObject({ status: 'offline', pending: 2, problems: [] });
+    expect(after.getView().state).toEqual(before.getView().state);
+    expect((await serverState(athlete))?.sessions.has('run')).toBe(false);
+
+    net.online = true;
+    await after.sync();
+    const server = await serverState(athlete);
+    expect(after.getView()).toMatchObject({ status: 'synced', pending: 0, problems: [] });
+    expect(after.getView().state).toEqual(server);
+    expect(server?.notes.get('week/2026-12-14')?.body).toBe('Seattle Tues - Friday');
+
+    // The store now holds the server state and an empty outbox.
+    net.online = false;
+    const later = new SyncEngine(net.transport, store);
+    await later.sync();
+    expect(later.getView()).toMatchObject({ status: 'offline', pending: 0 });
+    expect(later.getView().state).toEqual(server);
+  });
+
+  it('applies stored edits once when the server applied them before the reload', async () => {
+    const athlete = 'offline-duplicate';
+    const real = transport(athlete);
+    const store = new MemoryStore();
+    const before = new SyncEngine(
+      {
+        ...real,
+        postActions: async (actions) => {
+          await real.postActions(actions);
+          throw new TransportError('offline', 'The connection dropped');
+        },
+      },
+      store,
+    );
+    await before.sync();
+    const edits = [createRun('run', '2026-12-14', 0, 6), setMiles('run', 8)];
+    for (const edit of edits) before.dispatch([edit]);
+    await before.sync();
+    expect(before.getView()).toMatchObject({ status: 'offline', pending: 2 });
+
+    const after = new SyncEngine(real, store);
+    await after.sync();
+    expect(after.getView()).toMatchObject({ status: 'synced', pending: 0, problems: [] });
+    expect(after.getView().state).toEqual(await serverState(athlete));
+    expect(await loggedIds(athlete)).toEqual(edits.map((edit) => edit.id));
+  });
+
+  it('loads a snapshot when the stored state is invalid and keeps the stored edits', async () => {
+    const athlete = 'offline-invalid';
+    const applied = createRun('run', '2026-12-14', 0, 6);
+    const pending = setNote('day', '2026-12-15', 'Travel');
+    await call(athlete, '/actions', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ actions: [applied] }),
+    });
+    const store = new MemoryStore();
+    store.records = {
+      confirmed: { format: 1, snapshot: { seq: 'not a number' } },
+      outbox: { format: 1, actions: [applied, pending] },
+    };
+
+    const engine = new SyncEngine(transport(athlete), store);
+    await engine.sync();
+    const server = await serverState(athlete);
+    expect(engine.getView()).toMatchObject({ status: 'synced', pending: 0, problems: [] });
+    expect(engine.getView().state).toEqual(server);
+    expect(await loggedIds(athlete)).toEqual([applied.id, pending.id]);
+
+    // The loaded snapshot replaced the invalid stored state.
+    const net = network(athlete);
+    net.online = false;
+    const reloaded = new SyncEngine(net.transport, store);
+    await reloaded.sync();
+    expect(reloaded.getView()).toMatchObject({ status: 'offline', pending: 0 });
+    expect(reloaded.getView().state).toEqual(server);
   });
 });

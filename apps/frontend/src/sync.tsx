@@ -1,4 +1,10 @@
-import { SyncEngine, type SyncTransport, type SyncView } from '@michaelsmithxyz/training-model';
+import {
+  SyncEngine,
+  TransportError,
+  type SyncStore,
+  type SyncTransport,
+  type SyncView,
+} from '@michaelsmithxyz/training-model';
 import * as stylex from '@stylexjs/stylex';
 import { useSyncExternalStore } from 'react';
 
@@ -7,8 +13,21 @@ import { useSyncExternalStore } from 'react';
  * Access hostname as the app, and in development Vite proxies the API paths to `wrangler dev`.
  */
 async function request(path: string, init?: RequestInit): Promise<unknown> {
-  const response = await fetch(path, init);
-  if (!response.ok) throw new Error(`The server responded ${response.status} ${response.statusText}`);
+  if (!navigator.onLine) throw new TransportError('offline', 'This device is offline');
+  let response: Response;
+  try {
+    // Cloudflare Access redirects requests without a valid sign-in to its login page on another origin,
+    // which `fetch` can't follow; not following it leaves an opaque redirect response to detect.
+    response = await fetch(path, { ...init, redirect: 'manual' });
+  } catch (error) {
+    throw new TransportError('offline', "Couldn't reach the server", { cause: error });
+  }
+  if (response.type === 'opaqueredirect' || response.status === 401 || response.status === 403) {
+    throw new TransportError('unauthorized', 'The sign-in expired');
+  }
+  if (!response.ok) {
+    throw new TransportError('server', `The server responded ${response.status} ${response.statusText}`);
+  }
   const body: unknown = await response.json();
   return body;
 }
@@ -24,8 +43,57 @@ const transport: SyncTransport = {
     }),
 };
 
+const DATABASE = 'training-sync';
+const RECORDS = 'records';
+
+let database: Promise<IDBDatabase> | undefined;
+
+function openDatabase(): Promise<IDBDatabase> {
+  database ??= new Promise((resolve, reject) => {
+    const open = indexedDB.open(DATABASE, 1);
+    open.addEventListener('upgradeneeded', () => {
+      open.result.createObjectStore(RECORDS);
+    });
+    open.addEventListener('success', () => resolve(open.result));
+    open.addEventListener('error', () => reject(open.error ?? new Error(`Couldn't open IndexedDB ${DATABASE}`)));
+  });
+  return database;
+}
+
+function committed(transaction: IDBTransaction): Promise<void> {
+  return new Promise((resolve, reject) => {
+    transaction.addEventListener('complete', () => resolve());
+    transaction.addEventListener('abort', () =>
+      reject(transaction.error ?? new Error('The IndexedDB transaction aborted')),
+    );
+  });
+}
+
+/**
+ * Keeps the engine's records in IndexedDB, one key per record. Each save is one transaction, and
+ * IndexedDB runs write transactions on the same store in the order they were created, which is the
+ * order of the `save` calls because they all wait on the same open database.
+ */
+const store: SyncStore = {
+  async load() {
+    const transaction = (await openDatabase()).transaction(RECORDS, 'readonly');
+    const records = transaction.objectStore(RECORDS);
+    const confirmed: IDBRequest<unknown> = records.get('confirmed');
+    const outbox: IDBRequest<unknown> = records.get('outbox');
+    await committed(transaction);
+    return { confirmed: confirmed.result, outbox: outbox.result };
+  },
+  async save({ confirmed, outbox }) {
+    const transaction = (await openDatabase()).transaction(RECORDS, 'readwrite', { durability: 'strict' });
+    const records = transaction.objectStore(RECORDS);
+    if (confirmed) records.put(confirmed, 'confirmed');
+    records.put(outbox, 'outbox');
+    await committed(transaction);
+  },
+};
+
 /** The app's one sync engine; `main.tsx` starts it. */
-export const engine = new SyncEngine(transport);
+export const engine = new SyncEngine(transport, store);
 
 const getState = () => engine.getView().state;
 
@@ -35,19 +103,28 @@ export function useTrainingState() {
 }
 
 /**
- * A small status line in the corner: shown while loading, while edits are unsaved, after a failed sync,
- * and when an edit was discarded. Hidden when everything is saved.
+ * A small status line in the corner: shown while loading, while edits are unsaved, while offline or
+ * signed out, after a failed sync, and when an edit was discarded. Hidden when everything is saved.
  */
 export function SyncIndicator() {
   const view = useSyncExternalStore(engine.subscribe, engine.getView);
   const problem = view.problems.at(-1);
   const message = statusMessage(view);
   if (message === null && problem === undefined) return null;
+  const alarming = view.status === 'failed' || view.status === 'unauthorized';
   return (
     <output {...stylex.props(styles.root)}>
       {message !== null && (
-        <div {...stylex.props(view.status === 'failed' && styles.failed)} title={view.error ?? undefined}>
+        <div {...stylex.props(alarming && styles.failed)} title={view.error ?? undefined}>
           {message}
+          {view.status === 'unauthorized' && (
+            <>
+              {' '}
+              <button type="button" {...stylex.props(styles.dismiss)} onClick={() => location.reload()}>
+                Reload
+              </button>
+            </>
+          )}
         </div>
       )}
       {problem !== undefined && (
@@ -63,13 +140,24 @@ export function SyncIndicator() {
 }
 
 function statusMessage(view: SyncView): string | null {
-  if (view.status === 'failed') {
-    const unsaved = view.pending > 0 ? `${view.pending} unsaved ${view.pending === 1 ? 'edit' : 'edits'}; ` : '';
-    return view.state ? `Sync failed; ${unsaved}will retry` : `Couldn't load the training log: ${view.error ?? ''}`;
+  const edits = `${view.pending} ${view.pending === 1 ? 'edit' : 'edits'}`;
+  switch (view.status) {
+    case 'offline':
+      if (view.state === null) return "Offline; can't load the training log";
+      return view.pending > 0 ? `Offline — ${edits} pending` : 'Offline';
+    case 'unauthorized':
+      return view.pending > 0
+        ? `Signed out; ${edits} saved on this device. Reload to sign in and send them.`
+        : 'Signed out. Reload to sign in.';
+    case 'failed':
+      if (view.state === null) return `Couldn't load the training log: ${view.error ?? ''}`;
+      return `Sync failed; ${view.pending > 0 ? `${edits} pending; ` : ''}will retry`;
+    case 'loading':
+    case 'syncing':
+    case 'synced':
+      if (view.state === null) return 'Loading…';
+      return view.pending > 0 ? 'Saving…' : null;
   }
-  if (view.state === null) return 'Loading…';
-  if (view.pending > 0) return 'Saving…';
-  return null;
 }
 
 const styles = stylex.create({

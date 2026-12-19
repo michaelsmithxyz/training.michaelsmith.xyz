@@ -1,10 +1,20 @@
-import { ApplyError, apply, parseAction, type Action } from './actions.ts';
+import * as z from 'zod/mini';
+
+import { ActionSchema, ApplyError, apply, parseAction, type Action } from './actions.ts';
 import type { TrainingState } from './state.ts';
-import { ActionPageSchema, ActionResultsSchema, SnapshotSchema, stateFromSnapshot } from './sync.ts';
+import {
+  ActionPageSchema,
+  ActionResultsSchema,
+  SnapshotSchema,
+  TransportError,
+  snapshotFromState,
+  stateFromSnapshot,
+} from './sync.ts';
 
 /**
  * The API requests the sync engine makes. Each method resolves with the response's parsed JSON body
- * (the engine validates it) and rejects when the request fails or the response is not a success.
+ * (the engine validates it) and rejects when the request fails or the response is not a success,
+ * preferably with a `TransportError` so the engine can tell being offline from other failures.
  */
 export interface SyncTransport {
   /** `GET /snapshot?from=&to=` */
@@ -13,6 +23,32 @@ export interface SyncTransport {
   pullActions(since: number): Promise<unknown>;
   /** `POST /actions` with `{ actions }`. */
   postActions(actions: readonly Action[]): Promise<unknown>;
+}
+
+// Bump when the stored records change shape; the engine then ignores the stored confirmed state and
+// loads a fresh snapshot.
+const STORE_FORMAT = 1 as const;
+
+const StoredConfirmedSchema = z.strictObject({ format: z.literal(STORE_FORMAT), snapshot: SnapshotSchema });
+const StoredOutboxSchema = z.strictObject({ format: z.literal(STORE_FORMAT), actions: z.array(ActionSchema) });
+
+/**
+ * What the engine stores: the server state it last confirmed, and the edits not yet confirmed. Every
+ * save includes the outbox; it includes `confirmed` only when that changed.
+ */
+export interface SyncRecords {
+  readonly confirmed?: z.output<typeof StoredConfirmedSchema>;
+  readonly outbox: z.output<typeof StoredOutboxSchema>;
+}
+
+/**
+ * Durable storage for the engine's records, so pending edits survive a reload. `save` must write its
+ * records atomically and take effect in call order. `load` resolves with whatever was last saved under
+ * each key, unvalidated; the engine validates it.
+ */
+export interface SyncStore {
+  load(): Promise<{ readonly confirmed?: unknown; readonly outbox?: unknown }>;
+  save(records: SyncRecords): Promise<void>;
 }
 
 /**
@@ -27,13 +63,15 @@ export interface SyncProblem {
 }
 
 /**
- * `loading` until the first snapshot arrives, `syncing` while sending or pulling, `failed` when the
- * last attempt failed (`error` says why; pending edits stay queued), and `synced` otherwise.
+ * `loading` until the first state is restored or loaded, `syncing` while sending or pulling, and
+ * `synced` otherwise. After a failed attempt: `offline` when the server was unreachable,
+ * `unauthorized` when the sign-in expired, and `failed` for anything else (`error` says why). Pending
+ * edits stay queued through failures, and a started engine retries with backoff.
  */
-export type SyncStatus = 'loading' | 'syncing' | 'synced' | 'failed';
+export type SyncStatus = 'loading' | 'syncing' | 'synced' | 'offline' | 'unauthorized' | 'failed';
 
 export interface SyncView {
-  /** The server's state with pending edits applied, or null before the first snapshot loads. */
+  /** The server's state with pending edits applied, or null before the first state is restored or loaded. */
   readonly state: TrainingState | null;
   readonly status: SyncStatus;
   /** Edits the server has not confirmed yet. */
@@ -49,6 +87,7 @@ const SNAPSHOT_FROM = '1900-01-01';
 const SNAPSHOT_TO = '9999-12-31';
 
 const MAX_BATCH = 100;
+const MAX_RETRY_DELAY_MS = 60_000;
 
 interface Confirmed {
   readonly state: TrainingState;
@@ -60,10 +99,14 @@ interface Confirmed {
  * Keeps a copy of the server's training state and applies local edits to it optimistically. Edits
  * queue in an outbox that `sync` sends in order, one request at a time; after each send it pulls the
  * server's newer actions and replays the still-pending edits on top. If a pulled action can't be
- * parsed or replayed, the engine reloads a snapshot instead. Subscribe to observe `getView`.
+ * parsed or replayed, the engine reloads a snapshot instead. With a store, the first sync starts from
+ * the stored state and outbox, and the engine saves both as they change. Subscribe to observe `getView`.
  */
 export class SyncEngine {
   readonly #transport: SyncTransport;
+  readonly #store: SyncStore | null;
+  /** False until the stored records are loaded; saving earlier would overwrite them. */
+  #restored: boolean;
   readonly #listeners = new Set<() => void>();
   #confirmed: Confirmed | null = null;
   #outbox: Action[] = [];
@@ -74,9 +117,14 @@ export class SyncEngine {
   #view: SyncView = { state: null, status: 'loading', pending: 0, error: null, problems: [] };
   #running: Promise<void> | null = null;
   #again = false;
+  #started = false;
+  #failures = 0;
+  #retryTimer: ReturnType<typeof setTimeout> | undefined;
 
-  constructor(transport: SyncTransport) {
+  constructor(transport: SyncTransport, store?: SyncStore) {
     this.#transport = transport;
+    this.#store = store ?? null;
+    this.#restored = !store;
   }
 
   /** Registers a listener for view changes and returns a function that removes it. */
@@ -116,6 +164,8 @@ export class SyncEngine {
     }
     if (accepted.length === 0) return;
     this.#outbox.push(...accepted);
+    // The edit is lost if the page closes before this write commits and before the sync below sends it.
+    this.#persist(false);
     this.#update({ state, pending: this.#outbox.length });
     void this.sync();
   };
@@ -135,11 +185,19 @@ export class SyncEngine {
     return this.#running;
   };
 
-  /** Syncs now and then every `intervalMs`, so edits from other devices appear. Returns a function that stops it. */
+  /**
+   * Syncs now and then every `intervalMs`, so edits from other devices appear, and retries failed syncs
+   * with exponential backoff. Returns a function that stops it.
+   */
   start(intervalMs = 30_000): () => void {
+    this.#started = true;
     void this.sync();
     const timer = setInterval(() => void this.sync(), intervalMs);
-    return () => clearInterval(timer);
+    return () => {
+      this.#started = false;
+      clearInterval(timer);
+      clearTimeout(this.#retryTimer);
+    };
   }
 
   readonly clearProblems = (): void => {
@@ -147,6 +205,7 @@ export class SyncEngine {
   };
 
   async #run(): Promise<void> {
+    clearTimeout(this.#retryTimer);
     try {
       this.#update({ status: this.#confirmed ? 'syncing' : 'loading' });
       while (this.#again) {
@@ -154,42 +213,90 @@ export class SyncEngine {
         // oxlint-disable-next-line no-await-in-loop -- each pass must finish before the next starts.
         await this.#syncOnce();
       }
+      this.#failures = 0;
       this.#update({ status: 'synced', error: null });
     } catch (error) {
       this.#again = false;
-      this.#update({ status: 'failed', error: error instanceof Error ? error.message : String(error) });
+      this.#failures += 1;
+      const status = error instanceof TransportError && error.kind !== 'server' ? error.kind : 'failed';
+      this.#update({ status, error: error instanceof Error ? error.message : String(error) });
+      if (this.#started) {
+        const delay = Math.min(1000 * 2 ** (this.#failures - 1), MAX_RETRY_DELAY_MS);
+        this.#retryTimer = setTimeout(() => void this.sync(), delay);
+      }
     }
   }
 
   async #syncOnce(): Promise<void> {
-    if (!this.#confirmed) await this.#reload();
-    let sent = false;
-    for (;;) {
-      const batch = this.#outbox.filter((action) => !this.#acked.has(action.id)).slice(0, MAX_BATCH);
-      if (batch.length === 0) break;
-      sent = true;
+    if (!this.#restored) await this.#restore();
+    if (!this.#confirmed) {
+      // Sending before loading the snapshot means the snapshot's seq covers every acknowledged edit, so
+      // the rebase drops restored edits the server had already applied instead of replaying them twice.
       // oxlint-disable-next-line no-await-in-loop -- the outbox is sent in order, one request at a time.
-      const { results } = ActionResultsSchema.parse(await this.#transport.postActions(batch));
-      if (results.length === 0) throw new Error('The server handled none of the posted actions');
-      const rejected = new Map<string, string>();
-      for (const result of results) {
-        if (result.status === 'rejected') rejected.set(result.id, result.reason);
-        else this.#acked.set(result.id, result.seq);
-      }
-      if (rejected.size > 0) {
-        this.#discard(
-          batch.flatMap((action) => {
-            const reason = rejected.get(action.id);
-            return reason === undefined ? [] : [{ kind: 'rejected', action, reason } as const];
-          }),
-        );
-        this.#outbox = this.#outbox.filter((action) => !rejected.has(action.id));
-        this.#stale = true;
-      }
+      while (await this.#post()) {}
+      return this.#reload();
+    }
+    let sent = false;
+    // oxlint-disable-next-line no-await-in-loop -- the outbox is sent in order, one request at a time.
+    while (await this.#post()) {
+      sent = true;
       // oxlint-disable-next-line no-await-in-loop -- later batches are rebased on what this pull brings.
       await this.#pull();
     }
     if (!sent) await this.#pull();
+  }
+
+  /** Posts the next batch of unacknowledged outbox actions; resolves false when there was none. */
+  async #post(): Promise<boolean> {
+    const batch = this.#outbox.filter((action) => !this.#acked.has(action.id)).slice(0, MAX_BATCH);
+    if (batch.length === 0) return false;
+    const { results } = ActionResultsSchema.parse(await this.#transport.postActions(batch));
+    if (results.length === 0) throw new Error('The server handled none of the posted actions');
+    const rejected = new Map<string, string>();
+    for (const result of results) {
+      if (result.status === 'rejected') rejected.set(result.id, result.reason);
+      else this.#acked.set(result.id, result.seq);
+    }
+    if (rejected.size > 0) {
+      this.#discard(
+        batch.flatMap((action) => {
+          const reason = rejected.get(action.id);
+          return reason === undefined ? [] : [{ kind: 'rejected', action, reason } as const];
+        }),
+      );
+      this.#outbox = this.#outbox.filter((action) => !rejected.has(action.id));
+      this.#persist(false);
+      this.#stale = true;
+    }
+    return true;
+  }
+
+  /**
+   * Loads the stored records. A valid stored outbox goes ahead of edits dispatched while loading. A valid
+   * stored confirmed state becomes the confirmed state, so the optimistic state shows before any request;
+   * otherwise the sync loads a snapshot.
+   */
+  async #restore(): Promise<void> {
+    if (!this.#store) throw new Error('Restored without a store');
+    const records = await this.#store.load().catch((error: unknown) => {
+      console.error('Could not load the stored sync state', error);
+      return { confirmed: undefined, outbox: undefined };
+    });
+    this.#restored = true;
+    const outbox = StoredOutboxSchema.safeParse(records.outbox);
+    if (outbox.success) this.#outbox = [...outbox.data.actions, ...this.#outbox];
+    const confirmed = StoredConfirmedSchema.safeParse(records.confirmed);
+    if (!confirmed.success) {
+      this.#persist(false);
+      this.#update({ pending: this.#outbox.length });
+      return;
+    }
+    const { snapshot } = confirmed.data;
+    // Rebasing on the confirmed state the engine already holds saves only the outbox, not the state just loaded.
+    this.#confirmed = { state: stateFromSnapshot(snapshot), seq: snapshot.seq };
+    this.#stale = true;
+    this.#rebase(this.#confirmed, []);
+    this.#update({ status: 'syncing' });
   }
 
   /** Pulls every action after the confirmed seq and rebases on them, or reloads a snapshot if replay fails. */
@@ -232,6 +339,7 @@ export class SyncEngine {
       pulledIds.has(action.id) || (this.#acked.get(action.id) ?? Infinity) <= confirmed.seq;
     const remaining = this.#outbox.filter((action) => !included(action));
     for (const action of this.#outbox) if (included(action)) this.#acked.delete(action.id);
+    const confirmedChanged = confirmed.state !== this.#confirmed?.state;
     const unchanged =
       !this.#stale &&
       this.#view.state !== null &&
@@ -240,6 +348,8 @@ export class SyncEngine {
     this.#confirmed = confirmed;
     this.#outbox = remaining;
     if (unchanged) {
+      // Here the outbox changed exactly when the confirmed state did, by the pulled actions.
+      if (confirmedChanged) this.#persist(true);
       this.#update({ pending: remaining.length });
       return;
     }
@@ -259,8 +369,27 @@ export class SyncEngine {
       this.#outbox = remaining.filter((action) => !dropped.has(action.id));
       this.#discard(conflicts);
     }
+    this.#persist(confirmedChanged);
     this.#stale = false;
     this.#update({ state, pending: this.#outbox.length });
+  }
+
+  /** Saves the outbox, and the confirmed state too when `confirmedChanged`, if the engine has a store. */
+  #persist(confirmedChanged: boolean): void {
+    if (!this.#store || !this.#restored) return;
+    const outbox = { format: STORE_FORMAT, actions: [...this.#outbox] };
+    const records: SyncRecords =
+      confirmedChanged && this.#confirmed
+        ? {
+            confirmed: {
+              format: STORE_FORMAT,
+              snapshot: snapshotFromState(this.#confirmed.state, this.#confirmed.seq),
+            },
+            outbox,
+          }
+        : { outbox };
+    // A failed write leaves the previous records; the engine keeps working from memory.
+    this.#store.save(records).catch((error: unknown) => console.error('Could not save the sync state', error));
   }
 
   #discard(problems: readonly SyncProblem[]): void {

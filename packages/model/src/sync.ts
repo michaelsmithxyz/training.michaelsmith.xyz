@@ -74,6 +74,17 @@ export function stateFromSnapshot(snapshot: Snapshot): TrainingState {
   };
 }
 
+/** Returns the snapshot `stateFromSnapshot` turns back into `state`, with `seq` the last action it includes. */
+export function snapshotFromState(state: TrainingState, seq: number): Snapshot {
+  return {
+    seq,
+    workoutTypes: [...state.workoutTypes.values()],
+    sessions: [...state.sessions.values()],
+    details: [...state.details.values()],
+    notes: [...state.notes.values()],
+  };
+}
+
 /**
  * Validates the `GET /actions` response: logged actions in `seq` order, each with the envelope it was
  * posted with. When `hasMore` is true, request the next page with `since` set to the last `seq`.
@@ -102,3 +113,17 @@ export const ActionResultsSchema = z.strictObject({
 });
 
 export type ActionResult = z.output<typeof ActionResultsSchema>['results'][number];
+
+/**
+ * A failed request. `offline`: the request didn't reach the server. `unauthorized`: the server, or the
+ * sign-in proxy in front of it, refused the credentials. `server`: any other unsuccessful response.
+ */
+export class TransportError extends Error {
+  override name = 'TransportError';
+  readonly kind: 'offline' | 'unauthorized' | 'server';
+
+  constructor(kind: TransportError['kind'], message: string, options?: ErrorOptions) {
+    super(message, options);
+    this.kind = kind;
+  }
+}
