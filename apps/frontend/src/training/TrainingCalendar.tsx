@@ -1,50 +1,60 @@
 import {
   formatDistance,
   formatUsDate,
-  isoWeekKey,
   isoWeekOf,
-  isoWeeksInYear,
-  mondayOf,
   parseDistance,
-  type IsoWeekKey,
+  uuidv7,
+  type Action,
+  type ActionBody,
+  type TrainingState,
 } from '@michaelsmithxyz/training-model';
 import * as stylex from '@stylexjs/stylex';
-import { memo, useMemo, useRef, useState, type Dispatch } from 'react';
+import { memo, useMemo, useRef, useState, type ChangeEvent, type Dispatch, type KeyboardEvent } from 'react';
 
 import {
   DAY_INDEXES,
-  EMPTY_WEEK,
-  parseWorkoutType,
-  weekTotal,
-  WORKOUT_TYPES,
-  type DayEntry,
-  type DayIndex,
-  type TrainingLog,
-  type TrainingLogAction,
-  type WeekEntry,
-} from './model.ts';
+  dayEditActions,
+  isVisibleType,
+  typeChoices,
+  yearsWithData,
+  yearWeeks,
+  type DayEdit,
+  type DayView,
+  type TypeChoices,
+  type WeekView,
+} from './view.ts';
 
 const DAY_NAMES = ['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday', 'Sunday'] as const;
 
 interface TrainingCalendarProps {
-  log: TrainingLog;
-  /** Must be stable across renders (such as a `useReducer` dispatch) so unchanged weeks skip re-rendering. */
-  dispatch: Dispatch<TrainingLogAction>;
+  state: TrainingState;
+  /**
+   * Receives the actions for each edit, in order. Must be stable across renders (such as a
+   * `useReducer` dispatch) so unchanged weeks skip re-rendering.
+   */
+  dispatch: Dispatch<readonly Action[]>;
 }
 
 /**
  * Editable weekly training calendar laid out like the training-log spreadsheet: a tab per ISO
- * year, then one three-row block per ISO week of the selected year with a notes column. Fills the
- * available width and opens on the current ISO year.
+ * year, then one three-row block per ISO week of the selected year with a notes column. Each day
+ * shows its first session. Fills the available width and opens on the current ISO year.
  */
-export function TrainingCalendar({ log, dispatch }: TrainingCalendarProps) {
+export function TrainingCalendar({ state, dispatch }: TrainingCalendarProps) {
   const [currentYear] = useState(() => {
     const now = new Date();
     return isoWeekOf(new Date(Date.UTC(now.getFullYear(), now.getMonth(), now.getDate()))).year;
   });
   const [year, setYear] = useState(currentYear);
-  const years = useMemo(() => tabYears(log, currentYear), [log, currentYear]);
-  const weekCount = isoWeeksInYear(year);
+  const years = useMemo(() => tabYears(yearsWithData(state), currentYear), [state, currentYear]);
+  const choices = useMemo(() => typeChoices(state.workoutTypes), [state.workoutTypes]);
+
+  // Derived from the previous render's weeks so that unchanged weeks keep their objects.
+  let [derived, setDerived] = useState(() => ({ state, year, weeks: yearWeeks(state, year, []) }));
+  if (derived.state !== state || derived.year !== year) {
+    derived = { state, year, weeks: yearWeeks(state, year, derived.weeks) };
+    setDerived(derived);
+  }
 
   return (
     <div {...stylex.props(styles.root)}>
@@ -79,104 +89,139 @@ export function TrainingCalendar({ log, dispatch }: TrainingCalendarProps) {
           ))}
           <div {...stylex.props(styles.headerCell)}>Notes</div>
         </div>
-        {Array.from({ length: weekCount }, (_, i) => {
-          const week = { year, week: i + 1 };
-          const key = isoWeekKey(week);
-          return (
-            <WeekBlock
-              key={key}
-              weekKey={key}
-              number={week.week}
-              monday={formatUsDate(mondayOf(week))}
-              entry={log.weeks[key] ?? EMPTY_WEEK}
-              dispatch={dispatch}
-            />
-          );
-        })}
+        {derived.weeks.map((week) => (
+          <WeekBlock key={week.key} week={week} choices={choices} dispatch={dispatch} />
+        ))}
       </div>
     </div>
   );
 }
 
 /** Every year from the earliest with data through the year after the latest, always including `currentYear`. */
-function tabYears(log: TrainingLog, currentYear: number): number[] {
-  let first = currentYear;
-  let last = currentYear;
-  for (const key of Object.keys(log.weeks)) {
-    const year = Number(key.slice(0, key.indexOf('-W')));
-    first = Math.min(first, year);
-    last = Math.max(last, year);
-  }
+function tabYears(dataYears: readonly number[], currentYear: number): number[] {
+  const first = Math.min(currentYear, ...dataYears);
+  const last = Math.max(currentYear, ...dataYears);
   return Array.from({ length: last - first + 2 }, (_, i) => first + i);
 }
 
-interface WeekBlockProps {
-  weekKey: IsoWeekKey;
-  number: number;
-  monday: string;
-  entry: WeekEntry;
-  dispatch: Dispatch<TrainingLogAction>;
+/** Gives each action an id and the time of the edit. */
+function stamp(bodies: readonly ActionBody[]): Action[] {
+  const now = Date.now();
+  const createdAt = new Date(now).toISOString();
+  return bodies.map((body) => ({ ...body, id: uuidv7(now), createdAt }));
 }
 
-const WeekBlock = memo(function WeekBlock({ weekKey, number, monday, entry, dispatch }: WeekBlockProps) {
-  const label = `Week ${number}`;
-  const updateDay = (day: DayIndex, patch: Partial<DayEntry>) =>
-    dispatch({ type: 'updateDay', week: weekKey, day, patch });
+interface WeekBlockProps {
+  week: WeekView;
+  choices: TypeChoices;
+  dispatch: Dispatch<readonly Action[]>;
+}
+
+const WeekBlock = memo(function WeekBlock({ week, choices, dispatch }: WeekBlockProps) {
+  const label = `Week ${week.number}`;
+  const editDay = (day: DayView, edit: DayEdit) => {
+    const bodies = dayEditActions(day, edit, choices, uuidv7);
+    if (bodies.length > 0) dispatch(stamp(bodies));
+  };
+  const weekNotes = useDraft(week.notes, false, (body) =>
+    dispatch(stamp([{ name: 'setNote', version: 1, args: { scope: 'week', date: week.monday, body } }])),
+  );
 
   return (
     // A fieldset would bring its own legend and min-content sizing into the week's grid layout.
     // oxlint-disable-next-line jsx-a11y/prefer-tag-over-role
-    <div {...stylex.props(styles.week)} role="group" aria-label={`${label} (${weekKey})`}>
+    <div {...stylex.props(styles.week)} role="group" aria-label={`${label} (${week.key})`}>
       <div {...stylex.props(styles.cell, styles.label, styles.upperRow)}>{label}</div>
-      {DAY_INDEXES.map((day) => {
-        const { workout } = entry.days[day];
+      {DAY_INDEXES.map((index) => {
+        const day = week.days[index];
+        const typeId = isVisibleType(choices, day.typeId) ? day.typeId : null;
+        const type = typeId === null ? undefined : choices.byId.get(typeId);
+        const color = type?.color ?? null;
         return (
           <select
-            key={day}
-            aria-label={`${label} ${DAY_NAMES[day]} workout`}
-            {...stylex.props(styles.cell, styles.workout, styles.upperRow, workout && workoutStyles[workout])}
-            value={workout ?? ''}
-            onChange={(e) => updateDay(day, { workout: parseWorkoutType(e.currentTarget.value) })}
+            key={index}
+            aria-label={`${label} ${DAY_NAMES[index]} workout`}
+            {...stylex.props(
+              styles.cell,
+              styles.workout,
+              styles.upperRow,
+              typeId !== null && WORKOUT_STYLES.get(typeId),
+              color !== null && dynamicStyles.background(color),
+            )}
+            value={typeId ?? ''}
+            onChange={(e) => editDay(day, { field: 'typeId', value: e.currentTarget.value || choices.blankId })}
           >
             <option value="" aria-label="No workout" />
-            {WORKOUT_TYPES.map((type) => (
-              <option key={type}>{type}</option>
+            {choices.options.map((option) => (
+              <option key={option.id} value={option.id}>
+                {option.name}
+              </option>
             ))}
+            {type && !choices.options.includes(type) && <option value={type.id}>{type.name}</option>}
           </select>
         );
       })}
-      <textarea
-        aria-label={`${label} notes`}
-        {...stylex.props(styles.cell, styles.weekNotes)}
-        value={entry.notes}
-        onChange={(e) => dispatch({ type: 'updateWeekNotes', week: weekKey, notes: e.currentTarget.value })}
-      />
+      <textarea aria-label={`${label} notes`} {...stylex.props(styles.cell, styles.weekNotes)} {...weekNotes} />
 
       <div {...stylex.props(styles.cell, styles.label, styles.total, styles.upperRow)}>
-        Σ {formatDistance(weekTotal(entry))}
+        Σ {formatDistance(week.totalMiles)}
       </div>
-      {DAY_INDEXES.map((day) => (
+      {DAY_INDEXES.map((index) => (
         <DistanceInput
-          key={day}
-          label={`${label} ${DAY_NAMES[day]} distance`}
-          miles={entry.days[day].distance}
-          onCommit={(distance) => updateDay(day, { distance })}
+          key={index}
+          label={`${label} ${DAY_NAMES[index]} distance`}
+          miles={week.days[index].miles}
+          onCommit={(miles) => editDay(week.days[index], { field: 'miles', value: miles })}
         />
       ))}
 
-      <div {...stylex.props(styles.cell, styles.label)}>{monday}</div>
-      {DAY_INDEXES.map((day) => (
-        <input
-          key={day}
-          aria-label={`${label} ${DAY_NAMES[day]} note`}
-          {...stylex.props(styles.cell, styles.dayNote)}
-          value={entry.days[day].note}
-          onChange={(e) => updateDay(day, { note: e.currentTarget.value })}
+      <div {...stylex.props(styles.cell, styles.label)}>{formatUsDate(new Date(`${week.monday}T00:00:00Z`))}</div>
+      {DAY_INDEXES.map((index) => (
+        <DescriptionInput
+          key={index}
+          label={`${label} ${DAY_NAMES[index]} note`}
+          text={week.days[index].description}
+          onCommit={(text) => editDay(week.days[index], { field: 'description', value: text })}
         />
       ))}
     </div>
   );
 });
+
+interface DescriptionInputProps {
+  label: string;
+  text: string;
+  onCommit: (text: string) => void;
+}
+
+function DescriptionInput({ label, text, onCommit }: DescriptionInputProps) {
+  return (
+    <input aria-label={label} {...stylex.props(styles.cell, styles.dayNote)} {...useDraft(text, true, onCommit)} />
+  );
+}
+
+/**
+ * Keeps typed text local until the field loses focus, then commits it if it changed, so an edit
+ * becomes one action rather than one per keystroke. Escape reverts; Enter also commits when
+ * `commitOnEnter` is set.
+ */
+function useDraft(value: string, commitOnEnter: boolean, onCommit: (text: string) => void) {
+  const [draft, setDraft] = useState<string | null>(null);
+  const cancelled = useRef(false);
+  return {
+    value: draft ?? value,
+    onChange: (e: ChangeEvent<HTMLInputElement | HTMLTextAreaElement>) => setDraft(e.currentTarget.value),
+    onBlur: () => {
+      if (!cancelled.current && draft !== null && draft !== value) onCommit(draft);
+      cancelled.current = false;
+      setDraft(null);
+    },
+    onKeyDown: (e: KeyboardEvent<HTMLInputElement | HTMLTextAreaElement>) => {
+      if (e.key === 'Escape') cancelled.current = true;
+      if (e.key === 'Escape' || (commitOnEnter && e.key === 'Enter')) e.currentTarget.blur();
+    },
+  };
+}
 
 interface DistanceInputProps {
   label: string;
@@ -348,16 +393,22 @@ const styles = stylex.create({
 // the small-size measurement because macOS sets it with wider letter spacing.
 const fitName = (nameWidth: number) => `min(1.2em, (${DAY_WIDTH} - 0.8rem - 1px) / ${nameWidth})`;
 
+// The sheet's colors for the seeded workout types, keyed by type id. A type's own color overrides these.
 const workoutStyles = stylex.create({
-  THRESHOLD: { backgroundColor: '#b7e1a1', fontSize: fitName(5.6) },
-  LONG: { backgroundColor: '#9fcbf6', fontSize: fitName(2.6) },
-  SPEED: { backgroundColor: '#ef9f86', fontSize: fitName(2.95) },
-  SPECIFIC: { backgroundColor: '#f7d58e', fontSize: fitName(4.1) },
-  'SPECIFIC SPEED': { backgroundColor: '#f2c9b8', fontSize: fitName(7.4) },
-  'SUPPORTIVE SPEED': { backgroundColor: '#f0c3d2', fontSize: fitName(9.05) },
-  'SPECIFIC ENDURANCE': { backgroundColor: '#a9e0c9', fontSize: fitName(10.15) },
-  'SUPPORTIVE ENDURANCE': { backgroundColor: '#c3d9f3', fontSize: fitName(11.8) },
-  BASE: { backgroundColor: '#d3cdf2', fontSize: fitName(2.4) },
-  RACE: { backgroundColor: '#ef9fcb', fontSize: fitName(2.4) },
-  REST: { backgroundColor: 'transparent', fontSize: fitName(2.35) },
+  threshold: { backgroundColor: '#b7e1a1', fontSize: fitName(5.6) },
+  long: { backgroundColor: '#9fcbf6', fontSize: fitName(2.6) },
+  speed: { backgroundColor: '#ef9f86', fontSize: fitName(2.95) },
+  specific: { backgroundColor: '#f7d58e', fontSize: fitName(4.1) },
+  'specific-speed': { backgroundColor: '#f2c9b8', fontSize: fitName(7.4) },
+  'supportive-speed': { backgroundColor: '#f0c3d2', fontSize: fitName(9.05) },
+  'specific-endurance': { backgroundColor: '#a9e0c9', fontSize: fitName(10.15) },
+  'supportive-endurance': { backgroundColor: '#c3d9f3', fontSize: fitName(11.8) },
+  base: { backgroundColor: '#d3cdf2', fontSize: fitName(2.4) },
+  race: { backgroundColor: '#ef9fcb', fontSize: fitName(2.4) },
+});
+
+const WORKOUT_STYLES = new Map(Object.entries(workoutStyles));
+
+const dynamicStyles = stylex.create({
+  background: (color: string) => ({ backgroundColor: color }),
 });
