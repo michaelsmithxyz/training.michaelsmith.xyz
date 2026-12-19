@@ -276,7 +276,7 @@ describe('POST /actions', () => {
 
     const wrongMethod = await exports.default.fetch('https://api.test/actions', { method: 'PUT' });
     expect(wrongMethod.status).toBe(405);
-    expect(wrongMethod.headers.get('Allow')).toBe('POST');
+    expect(wrongMethod.headers.get('Allow')).toBe('GET, POST');
     expect(await readLog(['m01', 'm02'])).toEqual([]);
   });
 });

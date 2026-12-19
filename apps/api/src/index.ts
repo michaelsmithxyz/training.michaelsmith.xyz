@@ -5,9 +5,23 @@ export { TrainingLog } from './training-log.ts';
 
 const ActionBatchSchema = z.strictObject({ actions: z.array(ActionSchema) });
 
+const SnapshotQuerySchema = z
+  .object({ from: z.iso.date(), to: z.iso.date() })
+  .check(z.refine(({ from, to }) => from <= to, { message: '`from` must not be after `to`', path: ['to'] }));
+
+const DEFAULT_ACTION_PAGE = 200;
+const MAX_ACTION_PAGE = 1000;
+
+const Count = z.pipe(z.string().check(z.regex(/^\d{1,15}$/u, 'Expected a non-negative integer')), z.transform(Number));
+
+const ActionsQuerySchema = z.object({
+  since: Count,
+  limit: z.optional(z.pipe(Count, z.number().check(z.minimum(1)))),
+});
+
 export default {
   async fetch(request, env) {
-    const { pathname } = new URL(request.url);
+    const { pathname, searchParams } = new URL(request.url);
     const log = () => env.TRAINING_LOG.get(env.TRAINING_LOG.idFromName(env.ATHLETE_ID));
     switch (pathname) {
       case '/health': {
@@ -18,8 +32,20 @@ export default {
         if (request.method !== 'GET') return methodNotAllowed('GET');
         return Response.json({ ok: true, ...(await log().health()) });
       }
+      case '/snapshot': {
+        if (request.method !== 'GET') return methodNotAllowed('GET');
+        const query = SnapshotQuerySchema.safeParse(Object.fromEntries(searchParams));
+        if (!query.success) return badRequest(z.prettifyError(query.error));
+        return Response.json(await log().snapshot(query.data.from, query.data.to));
+      }
       case '/actions': {
-        if (request.method !== 'POST') return methodNotAllowed('POST');
+        if (request.method === 'GET') {
+          const query = ActionsQuerySchema.safeParse(Object.fromEntries(searchParams));
+          if (!query.success) return badRequest(z.prettifyError(query.error));
+          const { since, limit = DEFAULT_ACTION_PAGE } = query.data;
+          return Response.json(await log().actionsSince(since, Math.min(limit, MAX_ACTION_PAGE)));
+        }
+        if (request.method !== 'POST') return methodNotAllowed('GET, POST');
         let body: unknown;
         try {
           body = await request.json();

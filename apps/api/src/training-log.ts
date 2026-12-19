@@ -1,13 +1,16 @@
 import {
+  ActionSchema,
   ApplyError,
   apply,
   detailKey,
   diff,
   noteKey,
   type Action,
+  type ActionPage,
   type Note,
   type Session,
   type SessionDetail,
+  type Snapshot,
   type TrainingState,
   type WorkoutType,
 } from '@michaelsmithxyz/training-model';
@@ -64,6 +67,61 @@ export class TrainingLog extends DurableObject<Env> {
     }
     return results;
   }
+
+  /**
+   * Reads the sessions, details, and day notes dated `from` through `to` (YYYY-MM-DD, inclusive),
+   * the week notes for every week overlapping that range, all workout types, and the last logged
+   * action's seq (0 when the log is empty).
+   */
+  snapshot(from: string, to: string): Snapshot {
+    const { sql } = this.ctx.storage;
+    return {
+      seq: sql.exec<{ seq: number }>('SELECT COALESCE(MAX(seq), 0) AS seq FROM action_log').one().seq,
+      workoutTypes: selectWorkoutTypes(sql, 'TRUE ORDER BY sort_order, id'),
+      sessions: selectSessions(sql, 'date BETWEEN ? AND ? ORDER BY date, position, id', from, to),
+      details: selectDetails(sql, 'session_id IN (SELECT id FROM session WHERE date BETWEEN ? AND ?)', from, to),
+      notes: selectNotes(
+        sql,
+        "(scope = 'day' AND date BETWEEN ? AND ?) OR (scope = 'week' AND date BETWEEN ? AND ?) ORDER BY date, scope",
+        from,
+        to,
+        weekStart(from),
+        to,
+      ),
+    };
+  }
+
+  /** Returns up to `limit` logged actions with a seq greater than `since`, in seq order. */
+  actionsSince(since: number, limit: number): ActionPage {
+    const rows = this.ctx.storage.sql
+      .exec<{ seq: number; id: string; name: string; version: number; args_json: string; created_at: string }>(
+        'SELECT seq, id, name, version, args_json, created_at FROM action_log WHERE seq > ? ORDER BY seq LIMIT ?',
+        since,
+        limit + 1,
+      )
+      .toArray();
+    return {
+      actions: rows.slice(0, limit).map((row) => {
+        const args: unknown = JSON.parse(row.args_json);
+        const action = ActionSchema.parse({
+          id: row.id,
+          name: row.name,
+          version: row.version,
+          createdAt: row.created_at,
+          args,
+        });
+        return { seq: row.seq, action };
+      }),
+      hasMore: rows.length > limit,
+    };
+  }
+}
+
+/** Returns the Monday that starts the week containing `date`, both as YYYY-MM-DD. */
+function weekStart(date: string): string {
+  const day = new Date(`${date}T00:00:00Z`);
+  day.setUTCDate(day.getUTCDate() - ((day.getUTCDay() + 6) % 7));
+  return day.toISOString().slice(0, 10);
 }
 
 function applyAction(storage: DurableObjectStorage, action: Action): ActionResult {
