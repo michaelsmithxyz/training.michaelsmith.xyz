@@ -116,11 +116,12 @@ export type ActionResult = z.output<typeof ActionResultsSchema>['results'][numbe
 
 /**
  * A failed request. `offline`: the request didn't reach the server. `unauthorized`: the server, or the
- * sign-in proxy in front of it, refused the credentials. `server`: any other unsuccessful response.
+ * sign-in proxy in front of it, refused the credentials. `invalid`: the server refused the request itself
+ * (HTTP 400), so sending it again unchanged fails the same way. `server`: any other unsuccessful response.
  */
 export class TransportError extends Error {
   override name = 'TransportError';
-  readonly kind: 'offline' | 'unauthorized' | 'server';
+  readonly kind: 'offline' | 'unauthorized' | 'invalid' | 'server';
 
   constructor(kind: TransportError['kind'], message: string, options?: ErrorOptions) {
     super(message, options);

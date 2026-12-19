@@ -24,6 +24,9 @@ async function call(athlete: string, path: string, init?: RequestInit<IncomingRe
     ...env,
     DEV_ATHLETE_ID: athlete,
   });
+  if (response.status === 400) {
+    throw new TransportError('invalid', (await response.json<{ error: string }>()).error);
+  }
   if (!response.ok) throw new Error(`${path} failed with ${response.status}: ${await response.text()}`);
   return response.json<unknown>();
 }
@@ -132,6 +135,31 @@ describe('SyncEngine against the Worker', () => {
       { kind: 'rejected', action: unknownType, reason: expect.stringContaining('FOREIGN KEY') as unknown },
     ]);
     expect(view.state?.details.get('run/planned')).toMatchObject({ typeId: 'easy', distanceM: 7 * 1609.344 });
+    expect(view.state).toEqual(await serverState(athlete));
+  });
+
+  it('discards only the action the server refuses as invalid, sending the rest of its batch', async () => {
+    const athlete = 'sync-invalid';
+    const real = transport(athlete);
+    const refused = setNote('day', '2026-12-15', 'Weather');
+    // Stands in for a server older than this client: it answers 400 to any batch containing the note,
+    // because it doesn't know that action's version.
+    const engine = await device(athlete, {
+      ...real,
+      postActions: (actions) =>
+        real.postActions(
+          actions.map((action) => (action.id === refused.id ? Object.assign({ ...action }, { version: 2 }) : action)),
+        ),
+    });
+
+    engine.dispatch([createRun('run', '2026-12-14', 0, 6), refused, setMiles('run', 7)]);
+    await engine.sync();
+
+    const view = engine.getView();
+    expect(view).toMatchObject({ status: 'synced', pending: 0 });
+    expect(view.problems).toEqual([{ kind: 'rejected', action: refused, reason: expect.any(String) as unknown }]);
+    expect(view.state?.notes.size).toBe(0);
+    expect(view.state?.details.get('run/planned')).toMatchObject({ distanceM: 7 * 1609.344 });
     expect(view.state).toEqual(await serverState(athlete));
   });
 

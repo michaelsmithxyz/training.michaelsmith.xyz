@@ -52,7 +52,8 @@ export interface SyncStore {
 }
 
 /**
- * An edit the engine discarded. `rejected`: the server refused the action. `conflict`: the action no
+ * An edit the engine discarded. `rejected`: the server refused the action, either when applying it or
+ * as an invalid request. `conflict`: the action no
  * longer applies to the state it would follow, such as a patch to a session another device deleted.
  * `invalid`: the action failed validation when dispatched.
  */
@@ -119,6 +120,8 @@ export class SyncEngine {
   #again = false;
   #started = false;
   #failures = 0;
+  /** Set after the server refused a batch as invalid: posts then send one action at a time. */
+  #isolating = false;
   #retryTimer: ReturnType<typeof setTimeout> | undefined;
 
   constructor(transport: SyncTransport, store?: SyncStore) {
@@ -218,7 +221,10 @@ export class SyncEngine {
     } catch (error) {
       this.#again = false;
       this.#failures += 1;
-      const status = error instanceof TransportError && error.kind !== 'server' ? error.kind : 'failed';
+      const status =
+        error instanceof TransportError && (error.kind === 'offline' || error.kind === 'unauthorized')
+          ? error.kind
+          : 'failed';
       this.#update({ status, error: error instanceof Error ? error.message : String(error) });
       if (this.#started) {
         const delay = Math.min(1000 * 2 ** (this.#failures - 1), MAX_RETRY_DELAY_MS);
@@ -246,29 +252,55 @@ export class SyncEngine {
     if (!sent) await this.#pull();
   }
 
-  /** Posts the next batch of unacknowledged outbox actions; resolves false when there was none. */
+  /**
+   * Posts the next batch of unacknowledged outbox actions; resolves false when there was none. When the
+   * server refuses a whole batch as invalid, later posts send one action at a time until the refused
+   * action is found and discarded, so one bad action can't hold back the edits around it.
+   */
   async #post(): Promise<boolean> {
-    const batch = this.#outbox.filter((action) => !this.#acked.has(action.id)).slice(0, MAX_BATCH);
-    if (batch.length === 0) return false;
-    const { results } = ActionResultsSchema.parse(await this.#transport.postActions(batch));
+    const batch = this.#outbox
+      .filter((action) => !this.#acked.has(action.id))
+      .slice(0, this.#isolating ? 1 : MAX_BATCH);
+    const [first] = batch;
+    if (first === undefined) {
+      this.#isolating = false;
+      return false;
+    }
+    let response: unknown;
+    try {
+      response = await this.#transport.postActions(batch);
+    } catch (error) {
+      if (!(error instanceof TransportError && error.kind === 'invalid')) throw error;
+      if (batch.length > 1) {
+        this.#isolating = true;
+      } else {
+        this.#isolating = false;
+        this.#dropRejected(new Map([[first.id, error.message]]));
+      }
+      return true;
+    }
+    const { results } = ActionResultsSchema.parse(response);
     if (results.length === 0) throw new Error('The server handled none of the posted actions');
     const rejected = new Map<string, string>();
     for (const result of results) {
       if (result.status === 'rejected') rejected.set(result.id, result.reason);
       else this.#acked.set(result.id, result.seq);
     }
-    if (rejected.size > 0) {
-      this.#discard(
-        batch.flatMap((action) => {
-          const reason = rejected.get(action.id);
-          return reason === undefined ? [] : [{ kind: 'rejected', action, reason } as const];
-        }),
-      );
-      this.#outbox = this.#outbox.filter((action) => !rejected.has(action.id));
-      this.#persist(false);
-      this.#stale = true;
-    }
+    if (rejected.size > 0) this.#dropRejected(rejected);
     return true;
+  }
+
+  /** Discards the outbox actions the server refused, reporting each with the server's reason. */
+  #dropRejected(reasons: ReadonlyMap<string, string>): void {
+    this.#discard(
+      this.#outbox.flatMap((action) => {
+        const reason = reasons.get(action.id);
+        return reason === undefined ? [] : [{ kind: 'rejected', action, reason } as const];
+      }),
+    );
+    this.#outbox = this.#outbox.filter((action) => !reasons.has(action.id));
+    this.#persist(false);
+    this.#stale = true;
   }
 
   /**

@@ -25,6 +25,11 @@ async function request(path: string, init?: RequestInit): Promise<unknown> {
   if (response.type === 'opaqueredirect' || response.status === 401 || response.status === 403) {
     throw new TransportError('unauthorized', 'The sign-in expired');
   }
+  if (response.status === 400) {
+    const body: unknown = await response.json().catch(() => null);
+    const error = typeof body === 'object' && body !== null && 'error' in body ? String(body.error) : null;
+    throw new TransportError('invalid', error ?? 'The server refused the request');
+  }
   if (!response.ok) {
     throw new TransportError('server', `The server responded ${response.status} ${response.statusText}`);
   }
