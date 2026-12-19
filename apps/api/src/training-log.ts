@@ -1,6 +1,38 @@
+import {
+  ApplyError,
+  apply,
+  detailKey,
+  diff,
+  noteKey,
+  type Action,
+  type Note,
+  type Session,
+  type SessionDetail,
+  type TrainingState,
+  type WorkoutType,
+} from '@michaelsmithxyz/training-model';
 import { DurableObject } from 'cloudflare:workers';
 
+import {
+  detailFromRow,
+  noteFromRow,
+  sessionFromRow,
+  workoutTypeFromRow,
+  writeChange,
+  type NoteRow,
+  type SessionDetailRow,
+  type SessionRow,
+  type WorkoutTypeRow,
+} from './rows.ts';
 import { migrate } from './schema.ts';
+
+/**
+ * The outcome of one action in a batch. `applied` and `duplicate` carry the action's position in the
+ * log; `duplicate` means an earlier request already applied an action with the same id.
+ */
+export type ActionResult =
+  | { readonly id: string; readonly status: 'applied' | 'duplicate'; readonly seq: number }
+  | { readonly id: string; readonly status: 'rejected'; readonly reason: string };
 
 /** One athlete's training log, stored in the Durable Object's SQLite database. */
 export class TrainingLog extends DurableObject<Env> {
@@ -17,4 +49,154 @@ export class TrainingLog extends DurableObject<Env> {
     this.ctx.storage.sql.exec('SELECT 1').one();
     return { databaseBytes: this.ctx.storage.sql.databaseSize };
   }
+
+  /**
+   * Applies validated actions in order, each in its own transaction, and returns one result per
+   * action handled. Stops at the first rejected action: earlier actions stay applied, and the
+   * results end with the rejection, so actions after it are neither applied nor reported.
+   */
+  applyActions(actions: readonly Action[]): ActionResult[] {
+    const results: ActionResult[] = [];
+    for (const action of actions) {
+      const result = applyAction(this.ctx.storage, action);
+      results.push(result);
+      if (result.status === 'rejected') break;
+    }
+    return results;
+  }
+}
+
+function applyAction(storage: DurableObjectStorage, action: Action): ActionResult {
+  const { sql } = storage;
+  const { id } = action;
+  try {
+    return storage.transactionSync((): ActionResult => {
+      const logged = sql.exec<{ seq: number }>('SELECT seq FROM action_log WHERE id = ?', id).toArray()[0];
+      if (logged) return { id, status: 'duplicate', seq: logged.seq };
+
+      const before = loadAffectedRows(sql, action);
+      const { state, inverse } = apply(before, action);
+      for (const change of diff(before, state)) writeChange(sql, change);
+      const { seq } = sql
+        .exec<{ seq: number }>(
+          `INSERT INTO action_log (id, name, version, args_json, inverse_json, created_at, applied_at)
+           VALUES (?, ?, ?, ?, ?, ?, ?)
+           RETURNING seq`,
+          id,
+          action.name,
+          action.version,
+          JSON.stringify(action.args),
+          JSON.stringify(inverse),
+          action.createdAt,
+          new Date().toISOString(),
+        )
+        .one();
+      return { id, status: 'applied', seq };
+    });
+  } catch (error) {
+    if (error instanceof ApplyError || isConstraintError(error)) {
+      return { id, status: 'rejected', reason: error.message };
+    }
+    throw error;
+  }
+}
+
+/** Matches SQLite constraint failures, such as a detail whose workout type doesn't exist. */
+function isConstraintError(error: unknown): error is Error {
+  return error instanceof Error && error.message.includes('SQLITE_CONSTRAINT');
+}
+
+/**
+ * Reads every row `action` can read or change into a partial state. `apply` gives the same result on
+ * this state as on the full one, and `diff` only compares these rows.
+ */
+function loadAffectedRows(sql: SqlStorage, action: Action): TrainingState {
+  switch (action.name) {
+    case 'createSession':
+    case 'patchSession':
+      return partialState({ sessions: selectSessions(sql, 'id = ?', action.args.id) });
+    case 'patchDetail': {
+      const { sessionId, kind } = action.args;
+      return partialState({
+        sessions: selectSessions(sql, 'id = ?', sessionId),
+        details: selectDetails(sql, 'session_id = ? AND kind = ?', sessionId, kind),
+      });
+    }
+    case 'deleteDetail': {
+      const { sessionId, kind } = action.args;
+      return partialState({ details: selectDetails(sql, 'session_id = ? AND kind = ?', sessionId, kind) });
+    }
+    case 'deleteSession':
+      return partialState({
+        sessions: selectSessions(sql, 'id = ?', action.args.id),
+        details: selectDetails(sql, 'session_id = ?', action.args.id),
+      });
+    case 'moveSession': {
+      // Renumbering needs every session on the source day and the target day.
+      const { id, target } = action.args;
+      const anchor = 'after' in target ? target.after : null;
+      const firstOn = 'firstOn' in target ? target.firstOn : null;
+      return partialState({
+        sessions: selectSessions(
+          sql,
+          'date IN (SELECT date FROM session WHERE id IN (?, ?)) OR date = ?',
+          id,
+          anchor,
+          firstOn,
+        ),
+      });
+    }
+    case 'setNote': {
+      const { scope, date } = action.args;
+      return partialState({ notes: selectNotes(sql, 'scope = ? AND date = ?', scope, date) });
+    }
+    case 'upsertWorkoutType':
+      // Names are unique across all workout types.
+      return partialState({ workoutTypes: selectWorkoutTypes(sql, 'TRUE') });
+    case 'deleteWorkoutType':
+      // The foreign key from session_detail rejects deleting a type that any detail uses.
+      return partialState({ workoutTypes: selectWorkoutTypes(sql, 'id = ?', action.args.id) });
+  }
+}
+
+function partialState(rows: {
+  workoutTypes?: WorkoutType[];
+  sessions?: Session[];
+  details?: SessionDetail[];
+  notes?: Note[];
+}): TrainingState {
+  return {
+    workoutTypes: new Map(rows.workoutTypes?.map((type) => [type.id, type])),
+    sessions: new Map(rows.sessions?.map((session) => [session.id, session])),
+    details: new Map(rows.details?.map((detail) => [detailKey(detail.sessionId, detail.kind), detail])),
+    notes: new Map(rows.notes?.map((note) => [noteKey(note.scope, note.date), note])),
+  };
+}
+
+function selectWorkoutTypes(sql: SqlStorage, where: string, ...bindings: SqlStorageValue[]): WorkoutType[] {
+  return sql
+    .exec<WorkoutTypeRow>(`SELECT * FROM workout_type WHERE ${where}`, ...bindings)
+    .toArray()
+    .map((row) => workoutTypeFromRow(row));
+}
+
+function selectSessions(sql: SqlStorage, where: string, ...bindings: SqlStorageValue[]): Session[] {
+  return sql
+    .exec<SessionRow>(`SELECT * FROM session WHERE ${where}`, ...bindings)
+    .toArray()
+    .map((row) => sessionFromRow(row));
+}
+
+function selectDetails(sql: SqlStorage, where: string, ...bindings: SqlStorageValue[]): SessionDetail[] {
+  return sql
+    .exec<SessionDetailRow>(`SELECT * FROM session_detail WHERE ${where}`, ...bindings)
+    .toArray()
+    .map((row) => detailFromRow(row));
+}
+
+function selectNotes(sql: SqlStorage, where: string, ...bindings: SqlStorageValue[]): Note[] {
+  return sql
+    .exec<NoteRow>(`SELECT * FROM note WHERE ${where}`, ...bindings)
+    .toArray()
+    .map((row) => noteFromRow(row));
 }
