@@ -8,8 +8,16 @@
     "bindings": [{ "name": "TRAINING_LOG", "class_name": "TrainingLog" }],
   },
   "migrations": [{ "tag": "v1", "new_sqlite_classes": ["TrainingLog"] }],
+  // Serves the frontend's build (`pnpm --filter @michaelsmithxyz/training-frontend build`) from the same origin as
+  // the API, so one Access application covers both. Only /api/* runs the Worker; any other path that isn't a file
+  // gets index.html.
+  "assets": {
+    "directory": "../frontend/dist",
+    "not_found_handling": "single-page-application",
+    "run_worker_first": ["/api/*"],
+  },
   "vars": {
-    // Cloudflare Access settings. Every route but GET /health rejects requests until these are set before deploying:
+    // Cloudflare Access settings. Every route but GET /api/health rejects requests until these are set before deploying:
     // the team domain (https://<team>.cloudflareaccess.com), the Access application's AUD tag, and a JSON object
     // mapping each allowed email to its athlete id, e.g. {"me@example.com": "me"}.
     "ACCESS_TEAM_DOMAIN": "",

@@ -31,10 +31,10 @@ async function call(athlete: string, path: string, init?: RequestInit<IncomingRe
 /** The engine's transport, calling the real Worker in place of `fetch`. */
 function transport(athlete: string): SyncTransport {
   return {
-    snapshot: (from, to) => call(athlete, `/snapshot?from=${from}&to=${to}`),
-    pullActions: (since) => call(athlete, `/actions?since=${since}&limit=2`),
+    snapshot: (from, to) => call(athlete, `/api/snapshot?from=${from}&to=${to}`),
+    pullActions: (since) => call(athlete, `/api/actions?since=${since}&limit=2`),
     postActions: (actions) =>
-      call(athlete, '/actions', {
+      call(athlete, '/api/actions', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ actions }),
@@ -160,7 +160,7 @@ describe('SyncEngine against the Worker', () => {
     expect(results).toEqual(['applied', 'duplicate']);
     expect(engine.getView()).toMatchObject({ status: 'synced', pending: 0, problems: [] });
     expect(engine.getView().state).toEqual(await serverState(athlete));
-    const log = ActionPageSchema.parse(await call(athlete, '/actions?since=0'));
+    const log = ActionPageSchema.parse(await call(athlete, '/api/actions?since=0'));
     expect(log.actions.filter(({ action }) => action.id === create.id)).toHaveLength(1);
   });
 
@@ -222,7 +222,7 @@ function network(athlete: string) {
 }
 
 async function loggedIds(athlete: string): Promise<string[]> {
-  const log = ActionPageSchema.parse(await call(athlete, '/actions?since=0'));
+  const log = ActionPageSchema.parse(await call(athlete, '/api/actions?since=0'));
   return log.actions.map(({ action }) => action.id);
 }
 
@@ -293,7 +293,7 @@ describe('SyncEngine with a store', () => {
     const athlete = 'offline-invalid';
     const applied = createRun('run', '2026-12-14', 0, 6);
     const pending = setNote('day', '2026-12-15', 'Travel');
-    await call(athlete, '/actions', {
+    await call(athlete, '/api/actions', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ actions: [applied] }),

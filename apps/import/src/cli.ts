@@ -86,7 +86,7 @@ async function main(): Promise<number> {
     console.log('\nDry run: nothing was sent. Add --post --api <url> to import.');
     return 0;
   }
-  return post(new URL('/actions', values.api), body, values.token ?? process.env['CF_ACCESS_TOKEN']);
+  return post(new URL('/api/actions', values.api), body, values.token ?? process.env['CF_ACCESS_TOKEN']);
 }
 
 function printReview({ review }: SheetImport): void {

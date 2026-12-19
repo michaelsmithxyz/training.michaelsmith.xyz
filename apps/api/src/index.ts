@@ -24,7 +24,10 @@ const ActionsQuerySchema = z.object({
 export default {
   async fetch(request, env) {
     const { pathname, searchParams } = new URL(request.url);
-    if (pathname === '/health') {
+    // Static assets serve every other path; wrangler.jsonc sends only /api/* to the Worker.
+    if (!pathname.startsWith('/api/')) return new Response('Not Found', { status: 404 });
+    const path = pathname.slice('/api'.length);
+    if (path === '/health') {
       if (request.method !== 'GET') return methodNotAllowed('GET');
       return Response.json({ ok: true });
     }
@@ -32,7 +35,7 @@ export default {
     const auth = await authenticate(request, env);
     if (!auth.ok) return auth.response;
     const log = () => env.TRAINING_LOG.get(env.TRAINING_LOG.idFromName(auth.athleteId));
-    switch (pathname) {
+    switch (path) {
       case '/health/log': {
         if (request.method !== 'GET') return methodNotAllowed('GET');
         return Response.json({ ok: true, ...(await log().health()) });

@@ -9,8 +9,8 @@ import * as stylex from '@stylexjs/stylex';
 import { useSyncExternalStore } from 'react';
 
 /**
- * Calls the API at the page's own origin: in production the API is served behind the same Cloudflare
- * Access hostname as the app, and in development Vite proxies the API paths to `wrangler dev`.
+ * Calls the API under /api at the page's own origin: in production the Worker serves both the app and
+ * the API behind one Access hostname, and in development Vite proxies /api to `wrangler dev`.
  */
 async function request(path: string, init?: RequestInit): Promise<unknown> {
   if (!navigator.onLine) throw new TransportError('offline', 'This device is offline');
@@ -33,10 +33,10 @@ async function request(path: string, init?: RequestInit): Promise<unknown> {
 }
 
 const transport: SyncTransport = {
-  snapshot: (from, to) => request(`/snapshot?from=${from}&to=${to}`),
-  pullActions: (since) => request(`/actions?since=${since}`),
+  snapshot: (from, to) => request(`/api/snapshot?from=${from}&to=${to}`),
+  pullActions: (since) => request(`/api/actions?since=${since}`),
   postActions: (actions) =>
-    request('/actions', {
+    request('/api/actions', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ actions }),

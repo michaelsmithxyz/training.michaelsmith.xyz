@@ -4,6 +4,7 @@
   "type": "module",
   "scripts": {
     "dev": "wrangler dev --var DEV_ATHLETE_ID:me",
+    "deploy": "pnpm --filter @michaelsmithxyz/training-frontend build && wrangler deploy",
     "typecheck": "wrangler types --strict-vars=false --check && tsc",
     "test": "vitest run",
     "types": "wrangler types --strict-vars=false"

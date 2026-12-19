@@ -31,7 +31,7 @@ function importAction(id: string, args: ActionArgs<'importSheet'>): Action {
 }
 
 async function post(athlete: string, action: Action): Promise<ActionResult | undefined> {
-  const response = await request(athlete, '/actions', {
+  const response = await request(athlete, '/api/actions', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ actions: [action] }),
@@ -41,7 +41,7 @@ async function post(athlete: string, action: Action): Promise<ActionResult | und
 }
 
 async function snapshot(athlete: string, from: string, to: string): Promise<Snapshot> {
-  const response = await request(athlete, `/snapshot?from=${from}&to=${to}`);
+  const response = await request(athlete, `/api/snapshot?from=${from}&to=${to}`);
   expect(response.status).toBe(200);
   return SnapshotSchema.parse(await response.json());
 }

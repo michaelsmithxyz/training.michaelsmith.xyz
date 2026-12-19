@@ -92,14 +92,14 @@ afterEach(() => {
 describe('Cloudflare Access authentication', () => {
   it("serves the log of the token's athlete, matching the email case-insensitively", async () => {
     const response = await request(
-      '/health/log',
+      '/api/health/log',
       await sign(signingKey.privateKey, 'key-1', claims({ email: 'RUNNER@example.com' })),
     );
     expect(response.status).toBe(200);
 
     // The Worker routed to the mapped athlete's Durable Object, so it sees the same data as a direct snapshot.
     const snapshot = await request(
-      '/snapshot?from=2026-12-14&to=2026-12-20',
+      '/api/snapshot?from=2026-12-14&to=2026-12-20',
       await sign(signingKey.privateKey, 'key-1', claims()),
     );
     expect(snapshot.status).toBe(200);
@@ -111,12 +111,12 @@ describe('Cloudflare Access authentication', () => {
   });
 
   it('keeps the health check public', async () => {
-    const response = await request('/health', undefined, { ...accessEnv, ACCESS_TEAM_DOMAIN: '', ACCESS_AUD: '' });
+    const response = await request('/api/health', undefined, { ...accessEnv, ACCESS_TEAM_DOMAIN: '', ACCESS_AUD: '' });
     expect(response.status).toBe(200);
   });
 
   it('rejects a request without a token', async () => {
-    const response = await request('/health/log');
+    const response = await request('/api/health/log');
     expect(response.status).toBe(401);
   });
 
@@ -143,7 +143,7 @@ describe('Cloudflare Access authentication', () => {
       await Promise.all(
         Object.entries(tokens).map(async ([name, token]): Promise<[string, number]> => [
           name,
-          (await request('/health/log', token)).status,
+          (await request('/api/health/log', token)).status,
         ]),
       ),
     );
@@ -152,14 +152,14 @@ describe('Cloudflare Access authentication', () => {
 
   it('forbids a valid token whose email has no athlete', async () => {
     const stranger = await request(
-      '/health/log',
+      '/api/health/log',
       await sign(signingKey.privateKey, 'key-1', claims({ email: 'stranger@example.com' })),
     );
     expect(stranger.status).toBe(403);
 
     // Service tokens carry no email.
     const serviceToken = await request(
-      '/health/log',
+      '/api/health/log',
       await sign(signingKey.privateKey, 'key-1', claims({ email: undefined })),
     );
     expect(serviceToken.status).toBe(403);
@@ -167,19 +167,19 @@ describe('Cloudflare Access authentication', () => {
 
   it('accepts tokens signed with a rotated key', async () => {
     const token = await sign(signingKey.privateKey, 'key-1', claims());
-    expect((await request('/health/log', token)).status).toBe(200);
+    expect((await request('/api/health/log', token)).status).toBe(200);
 
     publishedKeys = [{ kid: 'key-2', key: otherKey.publicKey }];
     vi.useFakeTimers({ now: Date.now() + 60_000, toFake: ['Date'] });
     const rotated = await sign(otherKey.privateKey, 'key-2', claims());
-    expect((await request('/health/log', rotated)).status).toBe(200);
+    expect((await request('/api/health/log', rotated)).status).toBe(200);
   });
 
   it('rejects every authenticated route when Access is not configured', async () => {
     const token = await sign(signingKey.privateKey, 'key-1', claims());
     const unconfigured = await Promise.all(
       (['ACCESS_TEAM_DOMAIN', 'ACCESS_AUD', 'ACCESS_ATHLETES'] as const).map(
-        async (missing) => (await request('/health/log', token, { ...accessEnv, [missing]: '' })).status,
+        async (missing) => (await request('/api/health/log', token, { ...accessEnv, [missing]: '' })).status,
       ),
     );
     expect(unconfigured).toEqual([500, 500, 500]);
@@ -187,10 +187,10 @@ describe('Cloudflare Access authentication', () => {
 
   it('skips Access only for loopback requests when the local bypass is set', async () => {
     const devEnv = { ...accessEnv, DEV_ATHLETE_ID: 'access-dev' };
-    const local = await worker.fetch(new IncomingRequest('http://localhost/health/log'), devEnv);
+    const local = await worker.fetch(new IncomingRequest('http://localhost/api/health/log'), devEnv);
     expect(local.status).toBe(200);
 
-    const remote = await request('/health/log', undefined, devEnv);
+    const remote = await request('/api/health/log', undefined, devEnv);
     expect(remote.status).toBe(401);
   });
 });

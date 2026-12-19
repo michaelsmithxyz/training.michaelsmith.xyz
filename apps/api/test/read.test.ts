@@ -23,7 +23,7 @@ function request(athlete: string, path: string, init?: RequestInit<IncomingReque
 }
 
 async function post(athlete: string, actions: readonly Action[]): Promise<ActionResult[]> {
-  const response = await request(athlete, '/actions', {
+  const response = await request(athlete, '/api/actions', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ actions }),
@@ -33,14 +33,14 @@ async function post(athlete: string, actions: readonly Action[]): Promise<Action
 }
 
 async function snapshot(athlete: string, from: string, to: string): Promise<Snapshot> {
-  const response = await request(athlete, `/snapshot?from=${from}&to=${to}`);
+  const response = await request(athlete, `/api/snapshot?from=${from}&to=${to}`);
   expect(response.status).toBe(200);
   return SnapshotSchema.parse(await response.json());
 }
 
 /** Follows `hasMore` from `since`, requesting pages of `limit` actions, and returns every action pulled. */
 async function pullAll(athlete: string, since: number, limit: number): Promise<LoggedAction[]> {
-  const response = await request(athlete, `/actions?since=${since}&limit=${limit}`);
+  const response = await request(athlete, `/api/actions?since=${since}&limit=${limit}`);
   expect(response.status).toBe(200);
   const page = ActionPageSchema.parse(await response.json());
   expect(page.actions.length).toBeLessThanOrEqual(limit);
@@ -160,7 +160,7 @@ describe('GET /snapshot', () => {
   });
 
   it('rejects missing, malformed, and reversed dates', async () => {
-    await expectBadRequests('/snapshot', [
+    await expectBadRequests('/api/snapshot', [
       '',
       '?from=2026-12-14',
       '?to=2026-12-20',
@@ -168,7 +168,9 @@ describe('GET /snapshot', () => {
       '?from=2026-02-30&to=2026-03-01',
       '?from=2026-12-21&to=2026-12-20',
     ]);
-    const wrongMethod = await request('bad-requests', '/snapshot?from=2026-12-14&to=2026-12-20', { method: 'POST' });
+    const wrongMethod = await request('bad-requests', '/api/snapshot?from=2026-12-14&to=2026-12-20', {
+      method: 'POST',
+    });
     expect(wrongMethod.status).toBe(405);
     expect(wrongMethod.headers.get('Allow')).toBe('GET');
   });
@@ -190,9 +192,9 @@ describe('GET /actions', () => {
     expect(await pullAll(athlete, 0, 2)).toEqual(expected);
     expect(await pullAll(athlete, 3, 1)).toEqual(expected.slice(3));
 
-    const defaultPage = ActionPageSchema.parse(await (await request(athlete, '/actions?since=0')).json());
+    const defaultPage = ActionPageSchema.parse(await (await request(athlete, '/api/actions?since=0')).json());
     expect(defaultPage).toEqual({ actions: expected, hasMore: false });
-    const exactPage = ActionPageSchema.parse(await (await request(athlete, '/actions?since=0&limit=5')).json());
+    const exactPage = ActionPageSchema.parse(await (await request(athlete, '/api/actions?since=0&limit=5')).json());
     expect(exactPage.hasMore).toBe(false);
   });
 
@@ -239,7 +241,7 @@ describe('GET /actions', () => {
   });
 
   it('rejects a missing or malformed cursor and limit', async () => {
-    await expectBadRequests('/actions', [
+    await expectBadRequests('/api/actions', [
       '',
       '?since=',
       '?since=-1',

@@ -57,7 +57,7 @@ test('posting sends one importSheet action with the Access token and reports the
     assert.match(stdout, /Imported as action 4/u);
     assert.equal(requests.length, 1);
     const [sent] = requests;
-    assert.equal(sent?.url, '/actions');
+    assert.equal(sent?.url, '/api/actions');
     assert.equal(sent?.token, 'token-1');
     const batch: unknown = JSON.parse(sent?.body ?? '');
     assert.ok(typeof batch === 'object' && batch !== null && 'actions' in batch && Array.isArray(batch.actions));

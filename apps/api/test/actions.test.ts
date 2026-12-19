@@ -29,7 +29,7 @@ function envelope(id: string) {
 }
 
 function postActions(body: unknown): Promise<Response> {
-  return exports.default.fetch('http://localhost/actions', {
+  return exports.default.fetch('http://localhost/api/actions', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: typeof body === 'string' ? body : JSON.stringify(body),
@@ -274,7 +274,7 @@ describe('POST /actions', () => {
     expect(badArgs.status).toBe(400);
     expect((await badArgs.json<{ error: string }>()).error).toContain('Monday');
 
-    const wrongMethod = await exports.default.fetch('http://localhost/actions', { method: 'PUT' });
+    const wrongMethod = await exports.default.fetch('http://localhost/api/actions', { method: 'PUT' });
     expect(wrongMethod.status).toBe(405);
     expect(wrongMethod.headers.get('Allow')).toBe('GET, POST');
     expect(await readLog(['m01', 'm02'])).toEqual([]);
