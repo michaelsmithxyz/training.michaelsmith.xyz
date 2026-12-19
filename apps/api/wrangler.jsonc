@@ -9,7 +9,14 @@
   },
   "migrations": [{ "tag": "v1", "new_sqlite_classes": ["TrainingLog"] }],
   "vars": {
-    // The one athlete whose log this Worker serves until requests carry an authenticated identity.
-    "ATHLETE_ID": "me",
+    // Cloudflare Access settings. Every route but GET /health rejects requests until these are set before deploying:
+    // the team domain (https://<team>.cloudflareaccess.com), the Access application's AUD tag, and a JSON object
+    // mapping each allowed email to its athlete id, e.g. {"me@example.com": "me"}.
+    "ACCESS_TEAM_DOMAIN": "",
+    "ACCESS_AUD": "",
+    "ACCESS_ATHLETES": "{}",
+    // Local development only: `pnpm dev` and the tests set this to an athlete id, and requests to a loopback hostname
+    // then skip Access. Leave it empty here so deployed Workers never skip Access.
+    "DEV_ATHLETE_ID": "",
   },
 }

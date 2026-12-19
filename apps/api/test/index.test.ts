@@ -5,25 +5,25 @@ import { describe, expect, it } from 'vitest';
 
 describe('api worker', () => {
   it('answers the health check without touching the log', async () => {
-    const response = await exports.default.fetch('https://api.test/health');
+    const response = await exports.default.fetch('http://localhost/health');
     expect(response.status).toBe(200);
     expect(await response.json()).toEqual({ ok: true });
   });
 
   it("reaches the athlete's training log and its SQLite storage", async () => {
-    const response = await exports.default.fetch('https://api.test/health/log');
+    const response = await exports.default.fetch('http://localhost/health/log');
     expect(response.status).toBe(200);
     const body = await response.json<{ ok: boolean; databaseBytes: number }>();
     expect(body.ok).toBe(true);
     expect(body.databaseBytes).toBeGreaterThan(0);
 
     const ids = await listDurableObjectIds(env.TRAINING_LOG);
-    expect(ids.map(String)).toEqual([env.TRAINING_LOG.idFromName(env.ATHLETE_ID).toString()]);
+    expect(ids.map(String)).toEqual([env.TRAINING_LOG.idFromName(env.DEV_ATHLETE_ID).toString()]);
   });
 
   it('rejects unknown routes and methods', async () => {
-    expect((await exports.default.fetch('https://api.test/nope')).status).toBe(404);
-    expect((await exports.default.fetch('https://api.test/health', { method: 'POST' })).status).toBe(405);
+    expect((await exports.default.fetch('http://localhost/nope')).status).toBe(404);
+    expect((await exports.default.fetch('http://localhost/health', { method: 'POST' })).status).toBe(405);
   });
 
   it('runs the shared model package inside the Workers runtime', () => {

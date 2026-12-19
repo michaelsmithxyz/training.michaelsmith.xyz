@@ -1,6 +1,8 @@
 import { ActionSchema } from '@michaelsmithxyz/training-model';
 import * as z from 'zod/mini';
 
+import { authenticate } from './access.ts';
+
 export { TrainingLog } from './training-log.ts';
 
 const ActionBatchSchema = z.strictObject({ actions: z.array(ActionSchema) });
@@ -22,12 +24,15 @@ const ActionsQuerySchema = z.object({
 export default {
   async fetch(request, env) {
     const { pathname, searchParams } = new URL(request.url);
-    const log = () => env.TRAINING_LOG.get(env.TRAINING_LOG.idFromName(env.ATHLETE_ID));
+    if (pathname === '/health') {
+      if (request.method !== 'GET') return methodNotAllowed('GET');
+      return Response.json({ ok: true });
+    }
+
+    const auth = await authenticate(request, env);
+    if (!auth.ok) return auth.response;
+    const log = () => env.TRAINING_LOG.get(env.TRAINING_LOG.idFromName(auth.athleteId));
     switch (pathname) {
-      case '/health': {
-        if (request.method !== 'GET') return methodNotAllowed('GET');
-        return Response.json({ ok: true });
-      }
       case '/health/log': {
         if (request.method !== 'GET') return methodNotAllowed('GET');
         return Response.json({ ok: true, ...(await log().health()) });

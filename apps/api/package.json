@@ -3,7 +3,7 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "dev": "wrangler dev",
+    "dev": "wrangler dev --var DEV_ATHLETE_ID:me",
     "typecheck": "wrangler types --strict-vars=false --check && tsc",
     "test": "vitest run",
     "types": "wrangler types --strict-vars=false"

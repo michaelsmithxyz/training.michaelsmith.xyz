@@ -19,7 +19,7 @@ const IncomingRequest = Request<unknown, IncomingRequestCfProperties>;
 
 // Each test calls the Worker as a different athlete, so each gets its own empty, seeded Durable Object.
 function request(athlete: string, path: string, init?: RequestInit<IncomingRequestCfProperties>): Promise<Response> {
-  return worker.fetch(new IncomingRequest(`https://api.test${path}`, init), { ...env, ATHLETE_ID: athlete });
+  return worker.fetch(new IncomingRequest(`http://localhost${path}`, init), { ...env, DEV_ATHLETE_ID: athlete });
 }
 
 async function post(athlete: string, actions: readonly Action[]): Promise<ActionResult[]> {
