@@ -2,12 +2,15 @@ import * as z from 'zod/mini';
 
 import {
   DETAIL_KINDS,
+  NOTE_SCOPES,
   SPORTS,
   detailKey,
+  noteKey,
   type DetailKind,
   type Session,
   type SessionDetail,
   type TrainingState,
+  type WorkoutType,
 } from './state.ts';
 
 const Id = z.string().check(z.minLength(1));
@@ -70,7 +73,42 @@ export const ActionSchema = z.discriminatedUnion('name', [
   actionSchema('patchDetail', 1, z.strictObject({ sessionId: Id, kind: Kind, fields: DetailFields })),
   actionSchema('deleteDetail', 1, z.strictObject({ sessionId: Id, kind: Kind })),
   actionSchema('deleteSession', 1, z.strictObject({ id: Id })),
+  actionSchema(
+    'moveSession',
+    1,
+    z.strictObject({
+      id: Id,
+      target: z.union([z.strictObject({ after: Id }), z.strictObject({ firstOn: z.iso.date() })]),
+    }),
+  ),
+  actionSchema(
+    'setNote',
+    1,
+    z.strictObject({ scope: z.enum(NOTE_SCOPES), date: z.iso.date(), body: z.string() }).check(
+      z.refine((args) => args.scope !== 'week' || isMonday(args.date), {
+        message: 'A week note must use the Monday that starts the week',
+        path: ['date'],
+      }),
+    ),
+  ),
+  actionSchema(
+    'upsertWorkoutType',
+    1,
+    z.strictObject({
+      id: Id,
+      name: z.optional(z.string().check(z.minLength(1))),
+      color: z.optional(z.nullable(z.string())),
+      hidden: z.optional(z.boolean()),
+      sortOrder: z.optional(z.int()),
+      archivedAt: z.optional(z.nullable(z.iso.datetime({ offset: true }))),
+    }),
+  ),
+  actionSchema('deleteWorkoutType', 1, z.strictObject({ id: Id })),
 ]);
+
+function isMonday(date: string): boolean {
+  return new Date(`${date}T00:00:00Z`).getUTCDay() === 1;
+}
 
 export type Action = z.output<typeof ActionSchema>;
 export type ActionName = Action['name'];
@@ -112,6 +150,14 @@ export function apply(state: TrainingState, action: ActionBody): Applied {
       return deleteDetail(state, action.args);
     case 'deleteSession':
       return deleteSession(state, action.args);
+    case 'moveSession':
+      return moveSession(state, action.args);
+    case 'setNote':
+      return setNote(state, action.args);
+    case 'upsertWorkoutType':
+      return upsertWorkoutType(state, action.args);
+    case 'deleteWorkoutType':
+      return deleteWorkoutType(state, action.args);
   }
 }
 
@@ -203,6 +249,129 @@ function deleteSession(state: TrainingState, args: ActionArgs<'deleteSession'>):
         ...restore,
       },
     },
+  };
+}
+
+/**
+ * Moves a session to just after another session (on that session's day) or to the start of a day,
+ * then renumbers the positions of the target day, and of the source day when the date changes, to
+ * 0..n-1. The inverse targets the session's previous neighbor, so undoing restores the old order.
+ */
+function moveSession(state: TrainingState, args: ActionArgs<'moveSession'>): Applied {
+  const { id, target } = args;
+  const session = requireSession(state, id);
+  const sourceDay = sessionsOn(state, session.date);
+  const predecessor = sourceDay[sourceDay.indexOf(session) - 1];
+
+  let date: string;
+  let targetDay: Session[];
+  if ('after' in target) {
+    if (target.after === id) throw new ApplyError(`Session ${id} cannot move after itself`);
+    const anchor = requireSession(state, target.after);
+    date = anchor.date;
+    targetDay = sessionsOn(state, date).filter((other) => other !== session);
+    targetDay.splice(targetDay.indexOf(anchor) + 1, 0, session);
+  } else {
+    date = target.firstOn;
+    targetDay = [session, ...sessionsOn(state, date).filter((other) => other !== session)];
+  }
+
+  const sessions = new Map(state.sessions);
+  placeSessions(sessions, date, targetDay);
+  if (date !== session.date) {
+    placeSessions(
+      sessions,
+      session.date,
+      sourceDay.filter((other) => other !== session),
+    );
+  }
+  return {
+    state: { ...state, sessions },
+    inverse: {
+      name: 'moveSession',
+      version: 1,
+      args: { id, target: predecessor ? { after: predecessor.id } : { firstOn: session.date } },
+    },
+  };
+}
+
+/** Returns the sessions on `date`, sorted by position and then id. */
+function sessionsOn(state: TrainingState, date: string): Session[] {
+  return [...state.sessions.values()]
+    .filter((session) => session.date === date)
+    .toSorted((a, b) => a.position - b.position || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
+}
+
+/** Writes each session with `date` and its index as its position, replacing only rows that change. */
+function placeSessions(sessions: Map<string, Session>, date: string, day: readonly Session[]): void {
+  day.forEach((session, position) => {
+    if (session.date !== date || session.position !== position) {
+      sessions.set(session.id, { ...session, date, position });
+    }
+  });
+}
+
+function setNote(state: TrainingState, args: ActionArgs<'setNote'>): Applied {
+  const { scope, date, body } = args;
+  const key = noteKey(scope, date);
+  const previousBody = state.notes.get(key)?.body ?? '';
+  const notes = new Map(state.notes);
+  if (body === '') notes.delete(key);
+  else if (body !== previousBody) notes.set(key, { scope, date, body });
+  return {
+    state: { ...state, notes },
+    inverse: { name: 'setNote', version: 1, args: { scope, date, body: previousBody } },
+  };
+}
+
+function upsertWorkoutType(state: TrainingState, args: ActionArgs<'upsertWorkoutType'>): Applied {
+  const { id, ...fields } = args;
+  if (fields.name !== undefined) {
+    for (const other of state.workoutTypes.values()) {
+      if (other.id !== id && other.name === fields.name) {
+        throw new ApplyError(`Workout type ${other.id} is already named ${fields.name}`);
+      }
+    }
+  }
+  const existing = state.workoutTypes.get(id);
+  if (!existing) {
+    const { name, sortOrder } = fields;
+    if (name === undefined || sortOrder === undefined) {
+      throw new ApplyError(`Creating workout type ${id} requires a name and sortOrder`);
+    }
+    const created: WorkoutType = {
+      id,
+      name,
+      sortOrder,
+      color: fields.color ?? null,
+      hidden: fields.hidden ?? false,
+      archivedAt: fields.archivedAt ?? null,
+    };
+    return {
+      state: { ...state, workoutTypes: new Map(state.workoutTypes).set(id, created) },
+      inverse: { name: 'deleteWorkoutType', version: 1, args: { id } },
+    };
+  }
+  const { next, previous } = patchRow(existing, fields);
+  return {
+    state: { ...state, workoutTypes: new Map(state.workoutTypes).set(id, next) },
+    inverse: { name: 'upsertWorkoutType', version: 1, args: { id, ...previous } },
+  };
+}
+
+function deleteWorkoutType(state: TrainingState, args: ActionArgs<'deleteWorkoutType'>): Applied {
+  const existing = state.workoutTypes.get(args.id);
+  if (!existing) throw new ApplyError(`Workout type ${args.id} does not exist`);
+  for (const detail of state.details.values()) {
+    if (detail.typeId === args.id) {
+      throw new ApplyError(`Workout type ${args.id} is used by session ${detail.sessionId}`);
+    }
+  }
+  const workoutTypes = new Map(state.workoutTypes);
+  workoutTypes.delete(args.id);
+  return {
+    state: { ...state, workoutTypes },
+    inverse: { name: 'upsertWorkoutType', version: 1, args: { ...existing } },
   };
 }
 

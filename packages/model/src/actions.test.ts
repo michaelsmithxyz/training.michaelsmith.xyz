@@ -7,8 +7,10 @@ import {
   apply,
   detailKey,
   diff,
+  noteKey,
   parseAction,
   type ActionBody,
+  type Session,
   type TrainingState,
 } from './index.ts';
 
@@ -242,4 +244,224 @@ test('parseAction accepts a well-formed action and rejects malformed ones', () =
   for (const [label, input] of Object.entries(malformed)) {
     assert.equal(parseAction(input).success, false, label);
   }
+});
+
+function session(id: string, date: string, position: number): Session {
+  return { id, date, position, sport: 'run', skipped: false, notes: '' };
+}
+
+/** Tuesday has a double (am, pm) and a strength session; Wednesday has one run. */
+const week: TrainingState = {
+  ...EMPTY_STATE,
+  sessions: new Map(
+    [
+      session('am', '2026-03-03', 0),
+      session('pm', '2026-03-03', 1),
+      session('pt', '2026-03-03', 2),
+      session('wed', '2026-03-04', 0),
+    ].map((row) => [row.id, row]),
+  ),
+};
+
+/** Lists each day's session ids in position order, failing if a day's positions aren't 0..n-1. */
+function dayOrders(state: TrainingState): Record<string, string[]> {
+  const days: Record<string, Session[]> = {};
+  for (const row of state.sessions.values()) (days[row.date] ??= []).push(row);
+  const orders: Record<string, string[]> = {};
+  for (const [date, rows] of Object.entries(days)) {
+    const ordered = rows.toSorted((a, b) => a.position - b.position);
+    assert.deepEqual(
+      ordered.map((row) => row.position),
+      ordered.map((_, index) => index),
+      `positions on ${date} should be unique and dense`,
+    );
+    orders[date] = ordered.map((row) => row.id);
+  }
+  return orders;
+}
+
+test('moving a session within a day reorders it, and undoing restores the old order', () => {
+  const next = assertInverseRestores(week, {
+    name: 'moveSession',
+    version: 1,
+    args: { id: 'am', target: { after: 'pt' } },
+  });
+  assert.deepEqual(dayOrders(next), { '2026-03-03': ['pm', 'pt', 'am'], '2026-03-04': ['wed'] });
+});
+
+test('moving a session to another day renumbers both days, and undoing puts it back', () => {
+  const toWednesday = assertInverseRestores(week, {
+    name: 'moveSession',
+    version: 1,
+    args: { id: 'pm', target: { firstOn: '2026-03-04' } },
+  });
+  assert.deepEqual(dayOrders(toWednesday), { '2026-03-03': ['am', 'pt'], '2026-03-04': ['pm', 'wed'] });
+
+  const toEmptyDay = assertInverseRestores(week, {
+    name: 'moveSession',
+    version: 1,
+    args: { id: 'am', target: { firstOn: '2026-03-05' } },
+  });
+  assert.deepEqual(dayOrders(toEmptyDay), {
+    '2026-03-03': ['pm', 'pt'],
+    '2026-03-04': ['wed'],
+    '2026-03-05': ['am'],
+  });
+});
+
+test('moving a session leaves sessions whose date and position stay the same untouched', () => {
+  const { state } = apply(week, { name: 'moveSession', version: 1, args: { id: 'pt', target: { after: 'am' } } });
+  assert.deepEqual(
+    diff(week, state).map((change) => change.after),
+    [
+      { ...week.sessions.get('pm'), position: 2 },
+      { ...week.sessions.get('pt'), position: 1 },
+    ],
+  );
+});
+
+test('moving a session closes gaps and breaks position ties by id', () => {
+  const gappy: TrainingState = {
+    ...EMPTY_STATE,
+    sessions: new Map(
+      [session('b', '2026-03-03', 4), session('a', '2026-03-03', 4), session('c', '2026-03-03', 9)].map((row) => [
+        row.id,
+        row,
+      ]),
+    ),
+  };
+  const { state } = apply(gappy, {
+    name: 'moveSession',
+    version: 1,
+    args: { id: 'c', target: { firstOn: '2026-03-03' } },
+  });
+  assert.deepEqual(dayOrders(state), { '2026-03-03': ['c', 'a', 'b'] });
+});
+
+test('moves that two clients make from the same state always leave unique, dense positions when replayed', () => {
+  const ids = [...week.sessions.keys()];
+  const dates = ['2026-03-03', '2026-03-04', '2026-03-05'];
+  const moves: ActionBody[] = ids.flatMap((id) => [
+    ...ids
+      .filter((after) => after !== id)
+      .map((after): ActionBody => ({ name: 'moveSession', version: 1, args: { id, target: { after } } })),
+    ...dates.map((firstOn): ActionBody => ({ name: 'moveSession', version: 1, args: { id, target: { firstOn } } })),
+  ]);
+
+  for (const first of moves) {
+    for (const second of moves) {
+      const replayed = apply(apply(week, first).state, second).state;
+      const placed = Object.values(dayOrders(replayed)).flat();
+      assert.deepEqual(new Set(placed), new Set(ids));
+      assert.equal(placed.length, ids.length);
+    }
+  }
+});
+
+test('a move after a missing session or after itself throws ApplyError', () => {
+  assert.throws(
+    () => apply(week, { name: 'moveSession', version: 1, args: { id: 'am', target: { after: 'missing' } } }),
+    ApplyError,
+  );
+  assert.throws(
+    () => apply(week, { name: 'moveSession', version: 1, args: { id: 'am', target: { after: 'am' } } }),
+    ApplyError,
+  );
+  assert.throws(
+    () => apply(week, { name: 'moveSession', version: 1, args: { id: 'missing', target: { firstOn: '2026-03-03' } } }),
+    ApplyError,
+  );
+});
+
+test('setting, changing, and clearing a note each undo to the previous body', () => {
+  const created = assertInverseRestores(EMPTY_STATE, {
+    name: 'setNote',
+    version: 1,
+    args: { scope: 'week', date: '2026-03-02', body: 'Seattle Tues - Friday' },
+  });
+  assert.deepEqual([...created.notes.values()], [{ scope: 'week', date: '2026-03-02', body: 'Seattle Tues - Friday' }]);
+
+  const changed = assertInverseRestores(created, {
+    name: 'setNote',
+    version: 1,
+    args: { scope: 'week', date: '2026-03-02', body: 'Seattle Wed - Friday' },
+  });
+  assert.equal(changed.notes.get(noteKey('week', '2026-03-02'))?.body, 'Seattle Wed - Friday');
+
+  const cleared = assertInverseRestores(created, {
+    name: 'setNote',
+    version: 1,
+    args: { scope: 'week', date: '2026-03-02', body: '' },
+  });
+  assert.equal(cleared.notes.size, 0);
+});
+
+test('a day note and a week note on the same date are separate notes', () => {
+  const withWeekNote = apply(EMPTY_STATE, {
+    name: 'setNote',
+    version: 1,
+    args: { scope: 'week', date: '2026-03-02', body: 'Bone stress injury' },
+  }).state;
+  const both = apply(withWeekNote, {
+    name: 'setNote',
+    version: 1,
+    args: { scope: 'day', date: '2026-03-02', body: 'Travel' },
+  }).state;
+  assert.equal(both.notes.size, 2);
+});
+
+test('parseAction rejects a week note that does not start on a Monday', () => {
+  const action = {
+    id: 'action-1',
+    name: 'setNote',
+    version: 1,
+    createdAt: '2026-03-03T18:30:00Z',
+    args: { scope: 'week', date: '2026-03-02', body: 'Travel' },
+  };
+  assert.ok(parseAction(action).success);
+  assert.ok(parseAction({ ...action, args: { ...action.args, scope: 'day', date: '2026-03-03' } }).success);
+  assert.equal(parseAction({ ...action, args: { ...action.args, date: '2026-03-03' } }).success, false);
+});
+
+test('creating a workout type fills defaults, and undoing removes it', () => {
+  const next = assertInverseRestores(EMPTY_STATE, {
+    name: 'upsertWorkoutType',
+    version: 1,
+    args: { id: 'type-threshold', name: 'THRESHOLD', sortOrder: 0 },
+  });
+  assert.deepEqual(next.workoutTypes.get('type-threshold'), threshold);
+});
+
+test('updating a workout type changes only the given fields, and undoing restores them', () => {
+  const next = assertInverseRestores(plannedOnly, {
+    name: 'upsertWorkoutType',
+    version: 1,
+    args: { id: 'type-threshold', name: 'TEMPO', color: '#ff8800', archivedAt: '2026-03-04T12:00:00Z' },
+  });
+  assert.deepEqual(next.workoutTypes.get('type-threshold'), {
+    ...threshold,
+    name: 'TEMPO',
+    color: '#ff8800',
+    archivedAt: '2026-03-04T12:00:00Z',
+  });
+});
+
+test('workout type upserts that would break the table constraints throw ApplyError', () => {
+  const withEasy = apply(plannedOnly, {
+    name: 'upsertWorkoutType',
+    version: 1,
+    args: { id: 'type-easy', name: 'EASY', hidden: true, sortOrder: 1 },
+  }).state;
+  assert.throws(
+    () => apply(withEasy, { name: 'upsertWorkoutType', version: 1, args: { id: 'type-easy', name: 'THRESHOLD' } }),
+    ApplyError,
+  );
+  assert.throws(
+    () => apply(withEasy, { name: 'upsertWorkoutType', version: 1, args: { id: 'type-long', sortOrder: 2 } }),
+    ApplyError,
+  );
+  assert.throws(
+    () => apply(withEasy, { name: 'deleteWorkoutType', version: 1, args: { id: 'type-threshold' } }),
+    ApplyError,
+  );
 });
