@@ -1,30 +1,18 @@
 {
-  "name": "training-calendar",
+  "name": "@michaelsmithxyz/training",
   "private": true,
   "type": "module",
   "scripts": {
-    "dev": "vite",
-    "build": "tsc && vite build",
-    "typecheck": "tsc",
-    "test": "node --test 'src/**/*.test.ts'",
+    "build": "pnpm -r build",
+    "typecheck": "pnpm -r typecheck",
+    "test": "pnpm -r test",
     "lint": "oxlint",
     "format": "oxfmt",
     "format:check": "oxfmt --check"
   },
-  "dependencies": {
-    "@stylexjs/stylex": "^0.19.2",
-    "react": "^19.3.1",
-    "react-dom": "^19.3.1"
-  },
   "devDependencies": {
-    "@stylexjs/unplugin": "^0.19.2",
-    "@types/node": "^26.6.12",
-    "@types/react": "^19.3.4",
-    "@types/react-dom": "^19.3.0",
     "oxfmt": "^0.83.0",
     "oxlint": "^1.98.0",
-    "oxlint-tsgolint": "^7.0.2009",
-    "typescript": "^7.0.2",
-    "vite": "^8.4.4"
+    "oxlint-tsgolint": "^7.0.2009"
   }
 }

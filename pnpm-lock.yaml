@@ -7,6 +7,18 @@ settings:
 importers:
 
   .:
+    devDependencies:
+      oxfmt:
+        specifier: ^0.83.0
+        version: 0.83.0
+      oxlint:
+        specifier: ^1.98.0
+        version: 1.98.0(oxlint-tsgolint@7.0.2009)
+      oxlint-tsgolint:
+        specifier: ^7.0.2009
+        version: 7.0.2009
+
+  apps/frontend:
     dependencies:
       '@stylexjs/stylex':
         specifier: ^0.19.2
@@ -30,15 +42,6 @@ importers:
       '@types/react-dom':
         specifier: ^19.3.0
         version: 19.3.0(@types/react@19.3.4)
-      oxfmt:
-        specifier: ^0.83.0
-        version: 0.83.0
-      oxlint:
-        specifier: ^1.98.0
-        version: 1.98.0(oxlint-tsgolint@7.0.2009)
-      oxlint-tsgolint:
-        specifier: ^7.0.2009
-        version: 7.0.2009
       typescript:
         specifier: ^7.0.2
         version: 7.0.2
