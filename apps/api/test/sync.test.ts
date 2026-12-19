@@ -226,7 +226,8 @@ class MemoryStore implements SyncStore {
   records: { confirmed?: unknown; outbox?: unknown } = {};
 
   load() {
-    return Promise.resolve(structuredClone(this.records));
+    const { confirmed, outbox } = structuredClone(this.records);
+    return Promise.resolve({ confirmed, outboxes: outbox === undefined ? [] : [outbox] });
   }
 
   save(records: SyncRecords) {
@@ -315,6 +316,28 @@ describe('SyncEngine with a store', () => {
     expect(after.getView()).toMatchObject({ status: 'synced', pending: 0, problems: [] });
     expect(after.getView().state).toEqual(await serverState(athlete));
     expect(await loggedIds(athlete)).toEqual(edits.map((edit) => edit.id));
+  });
+
+  it('sends the edits left by closed tabs once each, oldest tab first', async () => {
+    const athlete = 'offline-tabs';
+    const create = { ...createRun('run', '2026-12-14', 0, 6), createdAt: '2026-12-19T08:00:00.000Z' };
+    const note = { ...setNote('day', '2026-12-15', 'Travel'), createdAt: '2026-12-19T08:01:00.000Z' };
+    const patch = { ...setMiles('run', 8), createdAt: '2026-12-19T09:00:00.000Z' };
+    const firstTab = { format: 1, actions: [create, note] };
+    const secondTab = { format: 1, actions: [patch] };
+    // The second tab's edit depends on the first tab's, and the first tab's outbox appears twice, as it
+    // would if another tab had taken it over and also closed before sending it.
+    const store: SyncStore = {
+      load: () => Promise.resolve({ outboxes: structuredClone([secondTab, firstTab, firstTab]) }),
+      save: () => Promise.resolve(),
+    };
+
+    const engine = new SyncEngine(transport(athlete), store);
+    await engine.sync();
+
+    expect(engine.getView()).toMatchObject({ status: 'synced', pending: 0, problems: [] });
+    expect(engine.getView().state).toEqual(await serverState(athlete));
+    expect(await loggedIds(athlete)).toEqual([create.id, note.id, patch.id]);
   });
 
   it('loads a snapshot when the stored state is invalid and keeps the stored edits', async () => {

@@ -43,11 +43,12 @@ export interface SyncRecords {
 
 /**
  * Durable storage for the engine's records, so pending edits survive a reload. `save` must write its
- * records atomically and take effect in call order. `load` resolves with whatever was last saved under
- * each key, unvalidated; the engine validates it.
+ * records atomically and take effect in call order. `load` resolves with the last saved confirmed state
+ * and every outbox this engine should send: those saved by engines that are no longer running, such as
+ * an earlier page load or a closed tab. The records are unvalidated; the engine validates them.
  */
 export interface SyncStore {
-  load(): Promise<{ readonly confirmed?: unknown; readonly outbox?: unknown }>;
+  load(): Promise<{ readonly confirmed?: unknown; readonly outboxes: readonly unknown[] }>;
   save(records: SyncRecords): Promise<void>;
 }
 
@@ -304,19 +305,30 @@ export class SyncEngine {
   }
 
   /**
-   * Loads the stored records. A valid stored outbox goes ahead of edits dispatched while loading. A valid
-   * stored confirmed state becomes the confirmed state, so the optimistic state shows before any request;
-   * otherwise the sync loads a snapshot.
+   * Loads the stored records. The valid stored outboxes go ahead of edits dispatched while loading, the
+   * oldest outbox first, each action once. A valid stored confirmed state becomes the confirmed state, so
+   * the optimistic state shows before any request; otherwise the sync loads a snapshot.
    */
   async #restore(): Promise<void> {
     if (!this.#store) throw new Error('Restored without a store');
     const records = await this.#store.load().catch((error: unknown) => {
       console.error('Could not load the stored sync state', error);
-      return { confirmed: undefined, outbox: undefined };
+      return { confirmed: undefined, outboxes: [] };
     });
     this.#restored = true;
-    const outbox = StoredOutboxSchema.safeParse(records.outbox);
-    if (outbox.success) this.#outbox = [...outbox.data.actions, ...this.#outbox];
+    const stored = records.outboxes
+      .flatMap((outbox) => {
+        const parsed = StoredOutboxSchema.safeParse(outbox);
+        return parsed.success && parsed.data.actions.length > 0 ? [parsed.data.actions] : [];
+      })
+      .toSorted((a, b) => Date.parse(a[0]?.createdAt ?? '') - Date.parse(b[0]?.createdAt ?? ''))
+      .flat();
+    const seen = new Set<string>();
+    this.#outbox = [...stored, ...this.#outbox].filter((action) => {
+      if (seen.has(action.id)) return false;
+      seen.add(action.id);
+      return true;
+    });
     const confirmed = StoredConfirmedSchema.safeParse(records.confirmed);
     if (!confirmed.success) {
       this.#persist(false);

@@ -4,6 +4,7 @@ import {
   type SyncStore,
   type SyncTransport,
   type SyncView,
+  uuidv7,
 } from '@michaelsmithxyz/training-model';
 import * as stylex from '@stylexjs/stylex';
 import { useSyncExternalStore } from 'react';
@@ -74,26 +75,59 @@ function committed(transaction: IDBTransaction): Promise<void> {
   });
 }
 
+// Each tab saves its outbox under its own key and holds a Web Lock named after it for as long as the tab
+// is open. A tab that starts takes over the outboxes whose lock nobody holds, since their tabs closed.
+const TAB_ID = uuidv7();
+const OUTBOX_PREFIX = 'outbox:';
+const TAB_LOCK_PREFIX = 'training-sync-tab:';
+void navigator.locks.request(`${TAB_LOCK_PREFIX}${TAB_ID}`, () => new Promise<never>(() => {}));
+
+/** Keys of closed tabs' outboxes this tab took over, deleted with this tab's next save. */
+let adoptedKeys: IDBValidKey[] = [];
+
+/** Whether `key` holds the outbox of a tab that is no longer open. */
+function isOrphanedOutbox(key: IDBValidKey, liveTabs: ReadonlySet<string>): boolean {
+  return typeof key === 'string' && key.startsWith(OUTBOX_PREFIX) && !liveTabs.has(key.slice(OUTBOX_PREFIX.length));
+}
+
 /**
- * Keeps the engine's records in IndexedDB, one key per record. Each save is one transaction, and
- * IndexedDB runs write transactions on the same store in the order they were created, which is the
- * order of the `save` calls because they all wait on the same open database.
+ * Keeps the engine's records in IndexedDB: the confirmed state under one key, shared by every tab, and
+ * each tab's outbox under a key of its own. Each save is one transaction, and IndexedDB runs write
+ * transactions on the same store in the order they were created, which is the order of the `save`
+ * calls because they all wait on the same open database.
  */
 const store: SyncStore = {
   async load() {
-    const transaction = (await openDatabase()).transaction(RECORDS, 'readonly');
+    const [db, locks] = await Promise.all([openDatabase(), navigator.locks.query()]);
+    const liveTabs = new Set(
+      (locks.held ?? []).flatMap(({ name }) =>
+        name !== undefined && name.startsWith(TAB_LOCK_PREFIX) ? [name.slice(TAB_LOCK_PREFIX.length)] : [],
+      ),
+    );
+    const transaction = db.transaction(RECORDS, 'readonly');
     const records = transaction.objectStore(RECORDS);
     const confirmed: IDBRequest<unknown> = records.get('confirmed');
-    const outbox: IDBRequest<unknown> = records.get('outbox');
+    const keys = records.getAllKeys();
+    const values: IDBRequest<unknown[]> = records.getAll();
     await committed(transaction);
-    return { confirmed: confirmed.result, outbox: outbox.result };
+    // Both requests list the records in key order, so their indexes line up.
+    const orphans = keys.result.flatMap((key, i) =>
+      isOrphanedOutbox(key, liveTabs) ? [{ key, outbox: values.result[i] }] : [],
+    );
+    adoptedKeys = orphans.map(({ key }) => key);
+    return { confirmed: confirmed.result, outboxes: orphans.map(({ outbox }) => outbox) };
   },
   async save({ confirmed, outbox }) {
     const transaction = (await openDatabase()).transaction(RECORDS, 'readwrite', { durability: 'strict' });
     const records = transaction.objectStore(RECORDS);
     if (confirmed) records.put(confirmed, 'confirmed');
-    records.put(outbox, 'outbox');
+    if (outbox.actions.length > 0) records.put(outbox, `${OUTBOX_PREFIX}${TAB_ID}`);
+    else records.delete(`${OUTBOX_PREFIX}${TAB_ID}`);
+    // This tab's outbox now holds the adopted actions, so their old records can go in the same transaction.
+    const deleting = adoptedKeys;
+    for (const key of deleting) records.delete(key);
     await committed(transaction);
+    adoptedKeys = adoptedKeys.filter((key) => !deleting.includes(key));
   },
 };
 
