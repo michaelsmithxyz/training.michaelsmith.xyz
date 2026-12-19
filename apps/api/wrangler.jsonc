@@ -1,0 +1,15 @@
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "training-api",
+  "main": "src/index.ts",
+  "compatibility_date": "2026-12-17",
+  "upload_source_maps": true,
+  "durable_objects": {
+    "bindings": [{ "name": "TRAINING_LOG", "class_name": "TrainingLog" }],
+  },
+  "migrations": [{ "tag": "v1", "new_sqlite_classes": ["TrainingLog"] }],
+  "vars": {
+    // The one athlete whose log this Worker serves until requests carry an authenticated identity.
+    "ATHLETE_ID": "me",
+  },
+}
