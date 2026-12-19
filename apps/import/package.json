@@ -1,0 +1,19 @@
+{
+  "name": "@michaelsmithxyz/training-import",
+  "private": true,
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "scripts": {
+    "typecheck": "tsc",
+    "test": "node --test 'src/**/*.test.ts'"
+  },
+  "dependencies": {
+    "@michaelsmithxyz/training-model": "workspace:*"
+  },
+  "devDependencies": {
+    "@types/node": "^26.6.12",
+    "typescript": "^7.0.2"
+  }
+}
