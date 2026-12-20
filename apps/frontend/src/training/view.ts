@@ -91,7 +91,7 @@ const DAY_MS = 86_400_000;
  * same week in `previous` is returned as that same object, so memoized week rows skip re-rendering.
  */
 export function yearWeeks(state: TrainingState, year: number, previous: readonly WeekView[]): WeekView[] {
-  const byDate = sessionsByDate(state.sessions.values());
+  const byDate = sessionsByDate(state.sessions);
   return Array.from({ length: isoWeeksInYear(year) }, (_, i) => {
     const week = { year, week: i + 1 };
     const next = weekView(state, byDate, week.week, isoWeekKey(week), mondayOf(week).getTime());
@@ -110,7 +110,7 @@ export function weekRange(
   count: number,
   previous: ReadonlyMap<IsoWeekKey, WeekView>,
 ): WeekView[] {
-  const byDate = sessionsByDate(state.sessions.values());
+  const byDate = sessionsByDate(state.sessions);
   const firstMs = Date.parse(`${monday}T00:00:00Z`);
   return Array.from({ length: count }, (_, i) => {
     const mondayMs = firstMs + i * 7 * DAY_MS;
@@ -124,14 +124,23 @@ export function weekRange(
 
 /** Derives the view of one day, for panels that show a single day outside the week rows. */
 export function dayViewOn(state: TrainingState, date: string): DayView {
-  const sessions = [...state.sessions.values()].filter((session) => session.date === date);
-  return dayView(state, date, sortSessions(sessions));
+  return dayView(state, date, sessionsByDate(state.sessions).get(date) ?? []);
 }
 
-/** Groups sessions by date, each day ordered by position and then id. */
-function sessionsByDate(sessions: Iterable<Session>): Map<string, Session[]> {
+// The state replaces its sessions map on every session edit, so a map's grouping never goes stale.
+const byDateCache = new WeakMap<ReadonlyMap<string, Session>, ReadonlyMap<string, readonly Session[]>>();
+
+/**
+ * Groups sessions by date, each day ordered by position and then id. Computed once per sessions map and shared
+ * by every view of the same state.
+ */
+function sessionsByDate(sessions: ReadonlyMap<string, Session>): ReadonlyMap<string, readonly Session[]> {
+  const cached = byDateCache.get(sessions);
+  if (cached) {
+    return cached;
+  }
   const byDate = new Map<string, Session[]>();
-  for (const session of sessions) {
+  for (const session of sessions.values()) {
     const day = byDate.get(session.date);
     if (day) {
       day.push(session);
@@ -139,7 +148,9 @@ function sessionsByDate(sessions: Iterable<Session>): Map<string, Session[]> {
       byDate.set(session.date, [session]);
     }
   }
-  return new Map([...byDate].map(([date, day]) => [date, sortSessions(day)]));
+  const sorted = new Map([...byDate].map(([date, day]) => [date, sortSessions(day)]));
+  byDateCache.set(sessions, sorted);
+  return sorted;
 }
 
 function sortSessions(sessions: readonly Session[]): Session[] {
@@ -252,10 +263,21 @@ function sameDay(a: DayView, b: DayView): boolean {
 /** Every ISO year that has a session or note, in ascending order. */
 export function yearsWithData(state: TrainingState): number[] {
   const years = new Set<number>();
-  for (const { date } of [...state.sessions.values(), ...state.notes.values()]) {
-    years.add(isoWeekOf(new Date(`${date}T00:00:00Z`)).year);
+  for (const date of sessionsByDate(state.sessions).keys()) {
+    years.add(isoYearOf(date));
+  }
+  for (const { date } of state.notes.values()) {
+    years.add(isoYearOf(date));
   }
   return [...years].toSorted((a, b) => a - b);
+}
+
+/** The ISO year of a YYYY-MM-DD date, which differs from its calendar year only from Dec 29 through Jan 3. */
+function isoYearOf(date: string): number {
+  const monthDay = date.slice(5);
+  return monthDay >= '01-04' && monthDay <= '12-28'
+    ? Number(date.slice(0, 4))
+    : isoWeekOf(new Date(`${date}T00:00:00Z`)).year;
 }
 
 /** The workout types a day's type picker offers. */
