@@ -89,7 +89,7 @@ export class TrainingLog extends DurableObject<Env> {
     const { sql } = this.ctx.storage;
     return {
       seq: sql.exec<{ seq: number }>('SELECT COALESCE(MAX(seq), 0) AS seq FROM action_log').one().seq,
-      workoutTypes: selectWorkoutTypes(sql, 'TRUE ORDER BY sort_order, id'),
+      workoutTypes: this.workoutTypes(),
       sessions: selectSessions(sql, 'date BETWEEN ? AND ? ORDER BY date, position, id', from, to),
       details: selectDetails(sql, 'session_id IN (SELECT id FROM session WHERE date BETWEEN ? AND ?)', from, to),
       notes: selectNotes(
@@ -101,6 +101,11 @@ export class TrainingLog extends DurableObject<Env> {
         to,
       ),
     };
+  }
+
+  /** Returns every workout type, including archived ones, in display order. */
+  workoutTypes(): WorkoutType[] {
+    return selectWorkoutTypes(this.ctx.storage.sql, 'TRUE ORDER BY sort_order, id');
   }
 
   /** Returns up to `limit` logged actions with a seq greater than `since`, in seq order. */

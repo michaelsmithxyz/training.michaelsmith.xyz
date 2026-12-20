@@ -10,10 +10,10 @@ export default defineConfig(({ mode }) => ({
     workersDev: false,
     previewUrls: false,
     // Serves this package's Vite build from the same origin as the API, so one Access application covers both. Only
-    // /api/* runs the Worker; any other path that isn't a file gets index.html.
+    // /api/* and /mcp run the Worker; any other path that isn't a file gets index.html.
     assets: {
       notFoundHandling: 'single-page-application',
-      runWorkerFirst: ['/api/*'],
+      runWorkerFirst: ['/api/*', '/mcp'],
     },
     domains: ['training.michaelsmith.xyz'],
     env: {

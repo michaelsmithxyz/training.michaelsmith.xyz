@@ -2,6 +2,7 @@ import { ActionSchema } from '@michaelsmithxyz/training-model';
 import * as z from 'zod/mini';
 
 import { authenticate } from './access.ts';
+import { handleMcp } from './mcp.ts';
 
 export { TrainingLog } from './training-log.ts';
 
@@ -24,7 +25,19 @@ const ActionsQuerySchema = z.object({
 export default {
   async fetch(request, env, ctx) {
     const { pathname, searchParams } = new URL(request.url);
-    // Static assets serve every other path; cloudflare.config.ts sends only /api/* to the Worker.
+    if (pathname === '/mcp') {
+      const auth = await authenticate(request, env);
+      if (!auth.ok) {
+        return auth.response;
+      }
+      const log = ctx.exports.TrainingLog.getByName(auth.athleteId);
+      return handleMcp(request, {
+        snapshot: (from, to) => log.snapshot(from, to),
+        workoutTypes: () => log.workoutTypes(),
+        applyActions: (actions) => log.applyActions(actions),
+      });
+    }
+    // Static assets serve every other path; cloudflare.config.ts sends only /api/* and /mcp to the Worker.
     if (!pathname.startsWith('/api/')) {
       return new Response('Not Found', { status: 404 });
     }

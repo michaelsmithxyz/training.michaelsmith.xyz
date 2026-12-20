@@ -7,3 +7,19 @@ run = "pnpm dev"
 description = "Build and deploy the Worker, with the frontend as its static assets"
 dir = "{{config_root}}/apps/frontend"
 run = "pnpm run deploy"
+
+[tasks.typecheck]
+description = "Typecheck every package"
+run = "pnpm typecheck"
+
+[tasks.lint]
+description = "Lint the repository with oxlint"
+run = "pnpm lint"
+
+[tasks.test]
+description = "Run every package's tests"
+run = "pnpm test"
+
+[tasks.format]
+description = "Format the repository with oxfmt"
+run = "pnpm format"

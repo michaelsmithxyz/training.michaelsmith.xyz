@@ -61,10 +61,12 @@ action gets a sequence number. Its main endpoints are:
   applied or rejected.
 - `GET /api/actions?since=` returns the log's actions after a sequence number, one page at a time.
 
-`/mcp` serves a read-only MCP server over Streamable HTTP for Claude and other MCP clients. Its
-`get_log` tool returns a date range of the log grouped by day, with workout type names, miles, and
-formatted durations. MCP clients authenticate through Cloudflare Access's managed OAuth, so the
-Worker checks the same Access JWT as it does for `/api/*`.
+`/mcp` serves an MCP server over Streamable HTTP for Claude and other MCP clients. Its `get_log`
+tool returns a date range of the log grouped by day, with workout type names, miles, and formatted
+durations. `create_session`, `update_session`, `delete_session`, and `set_note` take the same units
+and apply the same actions as the app, so their edits sync to open tabs and can be undone there.
+MCP clients authenticate through Cloudflare Access's managed OAuth, so the Worker checks the same
+Access JWT as it does for `/api/*`.
 
 Requests to any other path skip the Worker and receive the frontend's static assets, with `index.html`
 returned for paths that aren't files.
