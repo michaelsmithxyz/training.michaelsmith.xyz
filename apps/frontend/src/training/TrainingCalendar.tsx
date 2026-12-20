@@ -13,13 +13,13 @@ import {
   memo,
   useCallback,
   useEffect,
+  useEffectEvent,
   useLayoutEffect,
   useMemo,
   useRef,
   useState,
   type Dispatch,
   type KeyboardEvent,
-  type MouseEvent,
   type PointerEvent,
 } from 'react';
 
@@ -27,8 +27,8 @@ import { CommandPalette, type PaletteCommand } from './CommandPalette.tsx';
 import {
   Icon,
   IconButton,
-  anchorAt,
   anchorTo,
+  focusables,
   styles as controls,
   icons,
   useDraft,
@@ -37,11 +37,11 @@ import {
 } from './controls.tsx';
 import { DayInspector } from './DayInspector.tsx';
 import { NotesPopover } from './NotesPopover.tsx';
-import { SessionMenu } from './SessionMenu.tsx';
 import { TypePicker } from './TypePicker.tsx';
 import {
   DAY_INDEXES,
   SPORT_NAMES,
+  addDays,
   dayEditActions,
   dayViewOn,
   isVisibleType,
@@ -56,7 +56,7 @@ import {
   type TypeChoices,
   type WeekView,
 } from './view.ts';
-import { WeekList } from './WeekList.tsx';
+import { WeekList, weekListDayId } from './WeekList.tsx';
 import { WorkoutTypesPanel } from './WorkoutTypesPanel.tsx';
 
 const DAY_NAMES = ['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday', 'Sunday'] as const;
@@ -70,19 +70,27 @@ interface TrainingCalendarProps {
   dispatch: Dispatch<readonly Action[]>;
 }
 
-/** The day the inspector, notes popover, and palette commands act on. */
+/**
+ * The focused day: the day whose cell has keyboard focus, or had it last, and the one the inspector, notes
+ * popover, and palette commands act on. The grid and the week list tint it.
+ */
 interface Focus {
   readonly date: string;
   /** The session the inspector shows; the day's first session when null. */
   readonly sessionId: string | null;
 }
 
+/** One of the three cells the grid shows for each day. */
+type DayField = 'type' | 'miles' | 'note';
+
 /** What a day cell can open, passed to every week; each function keeps its identity across renders. */
 interface CellHandlers {
   focusDay: (date: string) => void;
+  /** Moves keyboard focus to a day's cell, switching to the day's year if the grid shows another. */
+  moveFocus: (date: string, field: DayField) => void;
   openInspector: (date: string, sessionId: string | null) => void;
-  openNotes: (date: string, anchor: Anchor) => void;
-  openMenu: (date: string, anchor: Anchor) => void;
+  /** Opens the day's notes popover; `initialText`, typed on the cell, replaces its first field. */
+  openNotes: (date: string, anchor: Anchor, initialText?: string) => void;
   /** Opens the day's first session in the inspector. */
   openDay: (date: string) => void;
 }
@@ -91,7 +99,8 @@ interface CellHandlers {
  * Editable weekly training calendar laid out like the training-log spreadsheet: a tab per ISO
  * year, then one three-row block per ISO week of the selected year with a notes column. Each day
  * shows its first session. A side panel shows a list of weeks, a day in full, or the workout types,
- * and ⌘K opens a palette to go to a day or run a command. Opens on the current week. On a phone it
+ * and ⌘K opens a palette to go to a day or run a command. Opens with today focused; the arrow keys move
+ * between days and Tab steps through each day's cells in turn. On a phone it
  * opens on the list of weeks instead, with the grid a tab away, and the side panel opens as a bottom sheet.
  */
 export function TrainingCalendar({ state, dispatch }: TrainingCalendarProps) {
@@ -103,8 +112,11 @@ export function TrainingCalendar({ state, dispatch }: TrainingCalendarProps) {
   const [focus, setFocus] = useState<Focus>({ date: today, sessionId: null });
   // On a desktop, 'list' is the week list in the side panel, from which a day opens as 'day'.
   const [panel, setPanel] = useState<'list' | 'day' | 'types' | null>(null);
-  const [notes, setNotes] = useState<{ date: string; anchor: Anchor } | null>(null);
-  const [menu, setMenu] = useState<{ date: string; anchor: Anchor } | null>(null);
+  const [notes, setNotes] = useState<{ date: string; anchor: Anchor; initialText?: string } | null>(null);
+  // Set when a day opens in the side panel by a click or ⌥↵, to move focus into the inspector; each new object
+  // moves it again.
+  const [panelFocus, setPanelFocus] = useState<object | null>(null);
+  const asideRef = useRef<HTMLElement>(null);
   const [palette, setPalette] = useState(false);
   const phone = useIsPhone();
   const [phoneView, setPhoneView] = useState<'week' | 'calendar'>('week');
@@ -112,8 +124,9 @@ export function TrainingCalendar({ state, dispatch }: TrainingCalendarProps) {
   // A day for the week list to scroll to and focus, set by jumping to a day while the list shows or by
   // going back to the list from that day.
   const [listReveal, setListReveal] = useState<{ date: string } | null>(null);
-  // A day to scroll to and focus once a jump's year tab has rendered.
-  const pendingScroll = useRef<string | null>(null);
+  // A cell to scroll to and focus once its year tab has rendered; each new object focuses again.
+  const [pendingFocus, setPendingFocus] = useState<{ date: string; field: DayField } | null>(null);
+  const gridRef = useRef<HTMLDivElement>(null);
 
   // Derived from the previous render's weeks so that unchanged weeks keep their objects.
   // While the phone's week list shows, the grid's weeks wait until the grid is shown again.
@@ -138,25 +151,59 @@ export function TrainingCalendar({ state, dispatch }: TrainingCalendarProps) {
   const cells = useMemo<CellHandlers>(
     () => ({
       focusDay: (date) => setFocus((current) => (current.date === date ? current : { date, sessionId: null })),
+      moveFocus: (date, field) => {
+        const cell = document.getElementById(dayFieldId(date, field));
+        if (cell) {
+          cell.focus();
+          return;
+        }
+        setPendingFocus({ date, field });
+        setYear(isoWeekOf(new Date(`${date}T00:00:00Z`)).year);
+      },
       openInspector: (date, sessionId) => {
         setFocus({ date, sessionId });
         setPanel('day');
+        setPanelFocus({});
       },
-      openNotes: (date, anchor) => {
+      openNotes: (date, anchor, initialText) => {
         setFocus((current) => (current.date === date ? current : { date, sessionId: null }));
-        setNotes({ date, anchor });
-      },
-      openMenu: (date, anchor) => {
-        setFocus((current) => (current.date === date ? current : { date, sessionId: null }));
-        setMenu({ date, anchor });
+        setNotes({ date, anchor, ...(initialText !== undefined && { initialText }) });
       },
       openDay: (date) => {
         setFocus({ date, sessionId: null });
         setPanel('day');
+        setPanelFocus({});
       },
     }),
     [],
   );
+
+  const backToList = () => {
+    setListReveal({ date: focus.date });
+    setPanel('list');
+  };
+  // Closes the side panel. If focus was in it, focus returns to the focused day: its row in the phone's week
+  // list, or else its cell in the grid.
+  const closePanel = () => {
+    const focused = document.activeElement;
+    const focusInPanel = focused === null || focused === document.body || asideRef.current?.contains(focused) === true;
+    setPanel(null);
+    if (!focusInPanel) {
+      return;
+    }
+    if (showList) {
+      document.getElementById(weekListDayId(focus.date))?.focus({ preventScroll: true });
+    } else {
+      cells.moveFocus(focus.date, 'type');
+    }
+  };
+  const onEscape = useEffectEvent(() => {
+    if (panel === 'day' && !phone) {
+      backToList();
+    } else if (panel !== null) {
+      closePanel();
+    }
+  });
 
   useEffect(() => {
     const onKeyDown = (e: globalThis.KeyboardEvent) => {
@@ -164,24 +211,47 @@ export function TrainingCalendar({ state, dispatch }: TrainingCalendarProps) {
         e.preventDefault();
         setPalette(true);
       }
+      // Fields, popovers, and the palette's dialog handle their own Escape first.
+      if (
+        e.key === 'Escape' &&
+        !e.defaultPrevented &&
+        !(e.target instanceof Element && e.target.closest('dialog') !== null)
+      ) {
+        onEscape();
+      }
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
   }, []);
 
   useLayoutEffect(() => {
-    document.getElementById(dayCellId(today))?.scrollIntoView({ block: 'center' });
+    const cell = document.getElementById(dayFieldId(today, 'type'));
+    cell?.scrollIntoView({ block: 'center' });
+    cell?.focus({ preventScroll: true });
   }, [today]);
 
   useEffect(() => {
-    if (pendingScroll.current === null) {
+    const body = asideRef.current?.querySelector<HTMLElement>('[data-panel-body]');
+    if (panelFocus !== null && !phone && body) {
+      focusables(body).at(0)?.focus();
+    }
+  }, [panelFocus, phone]);
+
+  useEffect(() => {
+    if (pendingFocus === null) {
       return;
     }
-    const cell = document.getElementById(dayCellId(pendingScroll.current));
-    pendingScroll.current = null;
+    const cell = document.getElementById(dayFieldId(pendingFocus.date, pendingFocus.field));
     cell?.scrollIntoView({ block: 'center' });
     cell?.focus({ preventScroll: true });
-  });
+  }, [pendingFocus]);
+
+  // Keeps the focused day in view in the grid when focus moves to it from elsewhere, such as the week list.
+  useEffect(() => {
+    if (gridRef.current?.contains(document.activeElement) !== true) {
+      document.getElementById(dayFieldId(focus.date, 'type'))?.scrollIntoView({ block: 'nearest' });
+    }
+  }, [focus.date]);
 
   const jump = (date: string) => {
     if (showList) {
@@ -192,12 +262,13 @@ export function TrainingCalendar({ state, dispatch }: TrainingCalendarProps) {
     if (panel === 'list') {
       setListReveal({ date });
     }
-    pendingScroll.current = date;
+    setPendingFocus({ date, field: 'type' });
     setYear(isoWeekOf(new Date(`${date}T00:00:00Z`)).year);
     setFocus({ date, sessionId: null });
   };
-  const highlightDate = panel === 'day' || notes || menu ? focus.date : null;
   const sidebarOpen = panel === 'day' || panel === 'list';
+  const notesDate = notes?.date;
+  const notesDay = useMemo(() => (notesDate === undefined ? null : dayViewOn(state, notesDate)), [state, notesDate]);
   const currentMonday = derived.weeks.find((week) => week.days.some((day) => day.date === today))?.monday ?? null;
 
   return (
@@ -239,11 +310,11 @@ export function TrainingCalendar({ state, dispatch }: TrainingCalendarProps) {
             {...stylex.props(styles.toolButton, sidebarOpen && styles.selectedTab)}
             onClick={() => {
               if (sidebarOpen) {
-                setPanel(null);
+                closePanel();
               } else if (phone) {
                 cells.openInspector(focus.date, focus.sessionId);
               } else {
-                setListReveal(null);
+                setListReveal({ date: focus.date });
                 setPanel('list');
               }
             }}
@@ -270,15 +341,21 @@ export function TrainingCalendar({ state, dispatch }: TrainingCalendarProps) {
             today={today}
             years={years}
             reveal={listReveal}
+            focusDate={focus.date}
             send={send}
+            onFocusDay={cells.focusDay}
             onOpenDay={cells.openDay}
           />
         ) : (
+          // The panel handles Tab for the controls inside it rather than being interactive itself.
+          // oxlint-disable-next-line jsx-a11y/no-noninteractive-element-interactions
           <div
+            ref={gridRef}
             {...stylex.props(styles.panel)}
             role="tabpanel"
             id="training-year-panel"
             aria-labelledby={`training-year-tab-${year}`}
+            onKeyDown={tabThroughGrid}
           >
             <div {...stylex.props(styles.calendarHeader)}>
               <div {...stylex.props(styles.headerCell)} />
@@ -298,9 +375,7 @@ export function TrainingCalendar({ state, dispatch }: TrainingCalendarProps) {
                 cells={cells}
                 phone={phone}
                 isCurrent={week.monday === currentMonday}
-                highlightDate={
-                  highlightDate !== null && week.days.some((day) => day.date === highlightDate) ? highlightDate : null
-                }
+                focusDate={week.days.some((day) => day.date === focus.date) ? focus.date : null}
               />
             ))}
           </div>
@@ -309,10 +384,11 @@ export function TrainingCalendar({ state, dispatch }: TrainingCalendarProps) {
         {panel && phone && (
           // The sheet's backdrop; pressing it closes the sheet, as Done and Escape do.
           // oxlint-disable-next-line jsx-a11y/no-static-element-interactions, jsx-a11y/click-events-have-key-events
-          <div {...stylex.props(styles.backdrop)} onClick={() => setPanel(null)} />
+          <div {...stylex.props(styles.backdrop)} onClick={closePanel} />
         )}
         {panel && (
           <aside
+            ref={asideRef}
             {...stylex.props(styles.aside, panel === 'list' && styles.listAside)}
             data-sheet={phone ? '' : undefined}
             aria-label={panel === 'list' ? 'Weeks' : panel === 'day' ? longDate(focus.date) : 'Workout types'}
@@ -320,7 +396,7 @@ export function TrainingCalendar({ state, dispatch }: TrainingCalendarProps) {
             {panel === 'list' ? (
               <>
                 <div {...stylex.props(controls.panelHeader, styles.listHeader)}>
-                  <IconButton label="Close weeks" onClick={() => setPanel(null)}>
+                  <IconButton label="Close weeks" onClick={closePanel}>
                     <Icon>{icons.close}</Icon>
                   </IconButton>
                 </div>
@@ -330,7 +406,9 @@ export function TrainingCalendar({ state, dispatch }: TrainingCalendarProps) {
                   today={today}
                   years={years}
                   reveal={listReveal}
+                  focusDate={focus.date}
                   send={send}
+                  onFocusDay={cells.focusDay}
                   onOpenDay={cells.openDay}
                 />
               </>
@@ -344,18 +422,11 @@ export function TrainingCalendar({ state, dispatch }: TrainingCalendarProps) {
                 send={send}
                 newSessionId={uuidv7}
                 onSelect={(date, sessionId) => setFocus({ date, sessionId })}
-                onBack={
-                  phone
-                    ? undefined
-                    : () => {
-                        setListReveal({ date: focus.date });
-                        setPanel('list');
-                      }
-                }
-                onClose={() => setPanel(null)}
+                onBack={phone ? undefined : backToList}
+                onClose={closePanel}
               />
             ) : (
-              <WorkoutTypesPanel state={state} send={send} newTypeId={uuidv7} onClose={() => setPanel(null)} />
+              <WorkoutTypesPanel state={state} send={send} newTypeId={uuidv7} onClose={closePanel} />
             )}
           </aside>
         )}
@@ -369,7 +440,7 @@ export function TrainingCalendar({ state, dispatch }: TrainingCalendarProps) {
             {...stylex.props(styles.tabBarButton, phoneView === 'week' && styles.tabBarSelected)}
             onClick={() => {
               setPhoneView('week');
-              setListReveal(null);
+              setListReveal({ date: focus.date });
             }}
           >
             <TabIcon d="M8 6h12M8 12h12M8 18h12M4 6h.01M4 12h.01M4 18h.01" />
@@ -381,8 +452,8 @@ export function TrainingCalendar({ state, dispatch }: TrainingCalendarProps) {
             {...stylex.props(styles.tabBarButton, phoneView === 'calendar' && styles.tabBarSelected)}
             onClick={() => {
               setPhoneView('calendar');
-              pendingScroll.current = today;
-              setYear(currentYear);
+              setPendingFocus({ date: focus.date, field: 'type' });
+              setYear(isoWeekOf(new Date(`${focus.date}T00:00:00Z`)).year);
             }}
           >
             <TabIcon d="M4 5h16v15H4zM4 10h16M9 5v15M14 5v15" />
@@ -394,27 +465,14 @@ export function TrainingCalendar({ state, dispatch }: TrainingCalendarProps) {
           </button>
         </nav>
       )}
-      {notes && (
+      {notes && notesDay && (
         <NotesPopover
-          day={dayViewOn(state, notes.date)}
+          day={notesDay}
           anchor={notes.anchor}
+          initialText={notes.initialText}
           choices={choices}
           send={send}
           onClose={() => setNotes(null)}
-        />
-      )}
-      {menu && (
-        <SessionMenu
-          state={state}
-          day={dayViewOn(state, menu.date)}
-          view={dayViewOn(state, menu.date).sessions[0] ?? null}
-          anchor={menu.anchor}
-          variant="cell"
-          choices={choices}
-          send={send}
-          newSessionId={uuidv7}
-          onOpenInspector={cells.openInspector}
-          onClose={() => setMenu(null)}
         />
       )}
       {palette && (
@@ -525,8 +583,115 @@ function paletteCommands(
   ];
 }
 
-function dayCellId(date: string): string {
-  return `training-day-${date}`;
+/**
+ * Moves focus to the grid's next or previous control on Tab or Shift+Tab, buttons included. Safari's Tab skips
+ * buttons by default, which would leave out each day's type and note cells. At either end of the grid, Tab
+ * leaves it as usual; a popover inside the grid handles its own Tab.
+ */
+function tabThroughGrid(e: KeyboardEvent<HTMLElement>) {
+  const target = e.target;
+  if (e.key !== 'Tab' || e.altKey || e.ctrlKey || e.metaKey || e.defaultPrevented) {
+    return;
+  }
+  if (!(target instanceof HTMLElement) || target.closest('[popover]') !== null) {
+    return;
+  }
+  // Searches only the week holding focus, and the week beside it when focus is at the week's edge.
+  const week = target.closest<HTMLElement>('[role="group"]');
+  if (!week || !e.currentTarget.contains(week)) {
+    return;
+  }
+  const stops = focusables(week);
+  const index = stops.indexOf(target);
+  if (index === -1) {
+    return;
+  }
+  let next = stops[index + (e.shiftKey ? -1 : 1)];
+  if (!next) {
+    const neighbor = e.shiftKey ? week.previousElementSibling : week.nextElementSibling;
+    if (neighbor instanceof HTMLElement && neighbor.getAttribute('role') === 'group') {
+      const neighborStops = focusables(neighbor);
+      next = e.shiftKey ? neighborStops.at(-1) : neighborStops.at(0);
+    }
+  }
+  if (next) {
+    e.preventDefault();
+    next.focus();
+  }
+}
+
+/** Whether a key press types a character. Space doesn't count, since on a button it presses the button. */
+function isTypedCharacter(e: KeyboardEvent): boolean {
+  return e.key.length === 1 && e.key !== ' ' && !e.ctrlKey && !e.metaKey && !e.altKey && !e.nativeEvent.isComposing;
+}
+
+const OPEN_LEFT = '--open-day-left';
+const OPEN_RIGHT = '--open-day-right';
+
+/**
+ * Shows the hovered day's open button on the side of its column nearer the pointer. The side is written to the
+ * day's group as custom properties, only when it changes, so moving the pointer renders nothing.
+ */
+function trackOpenSide(e: PointerEvent<HTMLDivElement>) {
+  // The open type picker's list sits inside the day's group, but isn't part of the column.
+  if (!(e.target instanceof Element) || e.target.closest('[popover]') !== null) {
+    return;
+  }
+  // The group draws no box, so the pointer's position is measured against the cell it's over.
+  let cell: Element | null = e.target;
+  while (cell && cell.parentElement !== e.currentTarget) {
+    cell = cell.parentElement;
+  }
+  if (!cell) {
+    return;
+  }
+  const { left, width } = cell.getBoundingClientRect();
+  const side = e.clientX < left + width / 2 ? 'left' : 'right';
+  const group = e.currentTarget;
+  if (group.dataset.openSide !== side) {
+    group.dataset.openSide = side;
+    group.style.setProperty(OPEN_LEFT, side === 'left' ? '3px' : 'auto');
+    group.style.setProperty(OPEN_RIGHT, side === 'left' ? 'auto' : '3px');
+  }
+}
+
+interface WeekNoteFieldProps {
+  label: string;
+  monday: string;
+  notes: string;
+  send: (bodies: readonly ActionBody[]) => void;
+}
+
+/** The week's note, kept apart from the week so that typing in it renders only the field. */
+const WeekNoteField = memo(function WeekNoteField({ label, monday, notes, send }: WeekNoteFieldProps) {
+  const draft = useDraft(notes, (body) =>
+    send([{ name: 'setNote', version: 1, args: { scope: 'week', date: monday, body } }]),
+  );
+  return (
+    <textarea aria-label={label} {...stylex.props(styles.weekNote, notes === '' && styles.emptyWeekNote)} {...draft} />
+  );
+});
+
+function dayFieldId(date: string, field: DayField): string {
+  return `training-${field}-${date}`;
+}
+
+const ARROW_STEPS: Partial<Record<string, number>> = { ArrowLeft: -1, ArrowRight: 1, ArrowUp: -7, ArrowDown: 7 };
+
+/**
+ * The number of days an arrow key moves focus by, or 0 for any other key. In a text field, Left and Right
+ * move the caret instead unless all of the text is selected or the caret is already at that end.
+ */
+function arrowStep(e: KeyboardEvent<HTMLElement>): number {
+  const step = e.altKey || e.ctrlKey || e.metaKey || e.shiftKey ? 0 : (ARROW_STEPS[e.key] ?? 0);
+  const field = e.currentTarget;
+  if (field instanceof HTMLInputElement && Math.abs(step) === 1) {
+    const { selectionStart: start, selectionEnd: end, value } = field;
+    const all = start === 0 && end === value.length;
+    const atEnd = start === end && start === (step < 0 ? 0 : value.length);
+    return all || atEnd ? step : 0;
+  }
+  return step;
 }
 
 interface WeekBlockProps {
@@ -537,45 +702,41 @@ interface WeekBlockProps {
   /** On a phone, every cell opens the day in the inspector rather than editing in place or opening a popover. */
   phone: boolean;
   isCurrent: boolean;
-  /** The day in this week to outline as the one the inspector or a popover shows. */
-  highlightDate: string | null;
+  /** The focused day, if it's in this week. */
+  focusDate: string | null;
 }
 
-const WeekBlock = memo(function WeekBlock({
-  week,
-  choices,
-  send,
-  cells,
-  phone,
-  isCurrent,
-  highlightDate,
-}: WeekBlockProps) {
+const WeekBlock = memo(function WeekBlock({ week, choices, send, cells, phone, isCurrent, focusDate }: WeekBlockProps) {
   const label = `Week ${week.number}`;
   const editDay = (day: DayView, edit: DayEdit) => send(dayEditActions(day, edit, choices, uuidv7));
-  const weekNotes = useDraft(week.notes, (body) =>
-    send([{ name: 'setNote', version: 1, args: { scope: 'week', date: week.monday, body } }]),
-  );
-  const press = useLongPress(cells.openMenu);
-  const sessionNotes = weekSessionNotes(week, choices);
-  // The grid column of the highlighted day, after the label column; 1 when no day here is highlighted.
-  const highlightColumn = week.days.findIndex((day) => day.date === highlightDate) + 2;
-  // Handlers every cell of a day shares: focus tracking, the day menu, and ⌥↵ for the inspector.
-  const dayProps = (day: DayView) => ({
+  const sessionNotes = useMemo(() => weekSessionNotes(week, choices), [week, choices]);
+  // The grid column of the focused day, after the label column; 1 when the focused day isn't in this week.
+  const highlightColumn = week.days.findIndex((day) => day.date === focusDate) + 2;
+  // Props every cell of a day shares: focus tracking, the arrow keys, and ⌥↵ for the inspector.
+  const dayProps = (day: DayView, field: DayField): DayProps => ({
+    id: dayFieldId(day.date, field),
     onFocus: () => cells.focusDay(day.date),
-    onContextMenu: (e: MouseEvent) => {
-      e.preventDefault();
-      cells.openMenu(day.date, anchorAt(e.pageX, e.pageY));
-    },
-    onKeyDown: (e: KeyboardEvent) => {
+    onKeyDown: (e) => {
       if (e.key === 'Enter' && e.altKey) {
         e.preventDefault();
         cells.openInspector(day.date, null);
+        return;
+      }
+      const step = arrowStep(e);
+      if (step !== 0) {
+        e.preventDefault();
+        cells.moveFocus(addDays(day.date, step), field);
       }
     },
-    ...(phone ? {} : press(day.date)),
+    onPointerDown: (e) => {
+      // Safari doesn't focus a button when it's clicked, which would leave the focused day behind.
+      if (document.activeElement !== e.currentTarget) {
+        e.currentTarget.focus({ preventScroll: true });
+      }
+    },
   });
-  const openNotes = (date: string, anchor: Anchor) =>
-    phone ? cells.openInspector(date, null) : cells.openNotes(date, anchor);
+  const openNotes = (date: string, anchor: Anchor, initialText?: string) =>
+    phone ? cells.openInspector(date, null) : cells.openNotes(date, anchor, initialText);
 
   return (
     <div
@@ -585,28 +746,64 @@ const WeekBlock = memo(function WeekBlock({
       role="group"
       aria-label={`${label} (${week.key})${isCurrent ? ', current week' : ''}`}
     >
+      {/* The week flows by column, so the cells come in tab order: each day's three cells, then the notes. */}
       <div {...stylex.props(styles.cell, styles.label, styles.upperRow, isCurrent && styles.currentWeek)}>{label}</div>
+      <div {...stylex.props(styles.cell, styles.label, styles.total, styles.upperRow)}>
+        Σ {formatDistance(week.totalMiles)}
+      </div>
+      <div {...stylex.props(styles.cell, styles.label)}>{formatUsDate(new Date(`${week.monday}T00:00:00Z`))}</div>
       {DAY_INDEXES.map((index) => {
         const day = week.days[index];
+        const dayLabel = `${label} ${DAY_NAMES[index]}`;
+        const noteProps = dayProps(day, 'note');
         return (
-          <TypeCell
+          // Groups the day's cells, without a box of their own, so that hovering any of them shows the open button.
+          <div
             key={index}
-            day={day}
-            label={`${label} ${DAY_NAMES[index]} workout`}
-            choices={choices}
-            dayProps={dayProps(day)}
-            editable={!phone}
-            onEdit={(typeId) => editDay(day, { field: 'typeId', value: typeId })}
-            onOpenInspector={() => cells.openInspector(day.date, null)}
-          />
+            {...stylex.props(styles.day, stylex.defaultMarker())}
+            onPointerMove={phone ? undefined : trackOpenSide}
+          >
+            <TypeCell
+              day={day}
+              label={`${dayLabel} workout`}
+              choices={choices}
+              dayProps={dayProps(day, 'type')}
+              editable={!phone}
+              onEdit={(typeId) => editDay(day, { field: 'typeId', value: typeId })}
+              onOpenInspector={() => cells.openInspector(day.date, null)}
+            />
+            <DistanceCell
+              day={day}
+              label={`${dayLabel} distance`}
+              dayProps={dayProps(day, 'miles')}
+              editable={!phone}
+              onCommit={(miles) => editDay(day, { field: 'miles', value: miles })}
+              onOpenInspector={() => cells.openInspector(day.date, null)}
+            />
+            <button
+              type="button"
+              aria-haspopup="dialog"
+              aria-label={`${dayLabel} note: ${day.description === '' ? 'none' : day.description}${day.hasNotes ? '. Has notes' : ''}`}
+              {...stylex.props(styles.cell, styles.dayNote, day.sessions.length === 0 && styles.muted)}
+              {...noteProps}
+              onKeyDown={(e) => {
+                noteProps.onKeyDown(e);
+                // Typing on the cell starts editing, as in a spreadsheet: the text replaces the description.
+                if (!e.defaultPrevented && isTypedCharacter(e)) {
+                  e.preventDefault();
+                  openNotes(day.date, anchorTo(e.currentTarget), e.key);
+                }
+              }}
+              onClick={(e) => openNotes(day.date, anchorTo(e.currentTarget))}
+            >
+              <span {...stylex.props(styles.ellipsis)}>{day.description}</span>
+              {day.hasNotes && <span {...stylex.props(styles.corner)} />}
+            </button>
+          </div>
         );
       })}
       <div {...stylex.props(styles.cell, styles.notesCell)}>
-        <textarea
-          aria-label={`${label} notes`}
-          {...stylex.props(styles.weekNote, week.notes === '' && styles.emptyWeekNote)}
-          {...weekNotes}
-        />
+        <WeekNoteField label={`${label} notes`} monday={week.monday} notes={week.notes} send={send} />
         {sessionNotes.map((note) => (
           <button
             key={note.sessionId}
@@ -620,43 +817,6 @@ const WeekBlock = memo(function WeekBlock({
           </button>
         ))}
       </div>
-
-      <div {...stylex.props(styles.cell, styles.label, styles.total, styles.upperRow)}>
-        Σ {formatDistance(week.totalMiles)}
-      </div>
-      {DAY_INDEXES.map((index) => {
-        const day = week.days[index];
-        return (
-          <DistanceCell
-            key={index}
-            day={day}
-            label={`${label} ${DAY_NAMES[index]} distance`}
-            dayProps={dayProps(day)}
-            editable={!phone}
-            onCommit={(miles) => editDay(day, { field: 'miles', value: miles })}
-            onOpenInspector={() => cells.openInspector(day.date, null)}
-          />
-        );
-      })}
-
-      <div {...stylex.props(styles.cell, styles.label)}>{formatUsDate(new Date(`${week.monday}T00:00:00Z`))}</div>
-      {DAY_INDEXES.map((index) => {
-        const day = week.days[index];
-        return (
-          <button
-            key={index}
-            type="button"
-            aria-haspopup="dialog"
-            aria-label={`${label} ${DAY_NAMES[index]} note: ${day.description === '' ? 'none' : day.description}${day.hasNotes ? '. Has notes' : ''}`}
-            {...stylex.props(styles.cell, styles.dayNote, day.sessions.length === 0 && styles.muted)}
-            {...dayProps(day)}
-            onClick={(e) => openNotes(day.date, anchorTo(e.currentTarget))}
-          >
-            <span {...stylex.props(styles.ellipsis)}>{day.description}</span>
-            {day.hasNotes && <span {...stylex.props(styles.corner)} />}
-          </button>
-        );
-      })}
       {highlightColumn > 1 && (
         <div aria-hidden="true" {...stylex.props(styles.highlight, dynamicStyles.column(highlightColumn))} />
       )}
@@ -664,49 +824,22 @@ const WeekBlock = memo(function WeekBlock({
   );
 });
 
-/**
- * Opens the day menu when a touch or pen rests on a cell, since iOS fires no `contextmenu` event for
- * a long press. Returns the pointer handlers for one day's cells.
- */
-function useLongPress(openMenu: (date: string, anchor: Anchor) => void) {
-  const press = useRef<{ timer: number; x: number; y: number } | null>(null);
-  const cancel = () => {
-    if (press.current) {
-      clearTimeout(press.current.timer);
-      press.current = null;
-    }
-  };
-  return (date: string) => ({
-    onPointerDown: (e: PointerEvent) => {
-      if (e.pointerType === 'mouse') {
-        return;
-      }
-      cancel();
-      const anchor = anchorAt(e.pageX, e.pageY);
-      press.current = { timer: window.setTimeout(() => openMenu(date, anchor), 500), x: e.clientX, y: e.clientY };
-    },
-    onPointerMove: (e: PointerEvent) => {
-      if (press.current && Math.hypot(e.clientX - press.current.x, e.clientY - press.current.y) > 10) {
-        cancel();
-      }
-    },
-    onPointerUp: cancel,
-    onPointerCancel: cancel,
-  });
-}
-
-type DayProps = Partial<ReturnType<ReturnType<typeof useLongPress>>> & {
+interface DayProps {
+  id: string;
   onFocus: () => void;
-  onContextMenu: (e: MouseEvent) => void;
-  onKeyDown: (e: KeyboardEvent) => void;
-};
+  onKeyDown: (e: KeyboardEvent<HTMLElement>) => void;
+  onPointerDown: (e: PointerEvent<HTMLElement>) => void;
+}
 
 interface TypeCellProps {
   day: DayView;
   label: string;
   choices: TypeChoices;
   dayProps: DayProps;
-  /** Whether a run's type is picked in place; otherwise the cell opens the inspector. */
+  /**
+   * Whether a run's type is picked in place, with a button to open the day that shows while the day's cells
+   * are hovered; otherwise the cell opens the inspector.
+   */
   editable: boolean;
   onEdit: (typeId: string | null) => void;
   onOpenInspector: () => void;
@@ -740,7 +873,6 @@ function TypeCell({ day, label, choices, dayProps, editable, onEdit, onOpenInspe
           typeId={day.typeId}
           choices={choices}
           xstyle={TYPE_BUTTON}
-          id={dayCellId(day.date)}
           aria-label={`${label}${status}`}
           {...dayProps}
           onChange={onEdit}
@@ -748,7 +880,6 @@ function TypeCell({ day, label, choices, dayProps, editable, onEdit, onOpenInspe
       ) : (
         <button
           type="button"
-          id={dayCellId(day.date)}
           aria-label={`${label}: ${name === '' ? 'none' : name}${status}`}
           {...stylex.props(styles.fill, styles.workout)}
           {...dayProps}
@@ -766,6 +897,19 @@ function TypeCell({ day, label, choices, dayProps, editable, onEdit, onOpenInspe
           onClick={onOpenInspector}
         >
           +{others}
+        </button>
+      )}
+      {/* ⌥↵ opens the day from the keyboard, so the button is for the pointer only. */}
+      {editable && (
+        <button
+          type="button"
+          tabIndex={-1}
+          aria-label={`Open ${longDate(day.date)}`}
+          title="Open in side panel (⌥↵)"
+          {...stylex.props(styles.openDay)}
+          onClick={onOpenInspector}
+        >
+          <Icon>{icons.inspector}</Icon>
         </button>
       )}
     </div>
@@ -835,15 +979,39 @@ interface DistanceInputProps {
 }
 
 /**
- * Shows a distance as "6mi" and switches to the bare number while focused. Commits on blur or
- * Enter; Escape and unparseable text revert to the stored value.
+ * Shows a distance as "6mi" and switches to the bare number, selected, while focused. Commits on blur or
+ * Enter, and Escape reverts to the stored value, as unparseable text does; both keep focus on the field.
  */
 function DistanceInput({ label, miles, dayProps, onCommit }: DistanceInputProps) {
   const [draft, setDraft] = useState<string | null>(null);
-  const cancelled = useRef(false);
+  const input = useRef<HTMLInputElement>(null);
+  const selectAll = useRef(false);
+  // Selects the bare number once it replaces the formatted distance, so typing replaces it as in a spreadsheet
+  // and the arrow keys move to the next day.
+  useLayoutEffect(() => {
+    const element = input.current;
+    if (selectAll.current && element !== null && document.activeElement === element) {
+      element.select();
+    }
+    selectAll.current = false;
+  });
+  const showRaw = (value: number | null) => {
+    selectAll.current = true;
+    setDraft(value === null ? '' : String(value));
+    // An unchanged draft doesn't render again, so this selects it in that case.
+    input.current?.select();
+  };
+  const commit = (text: string) => {
+    const parsed = parseDistance(text);
+    if (parsed !== undefined && parsed !== miles) {
+      onCommit(parsed);
+    }
+    return parsed;
+  };
 
   return (
     <input
+      ref={input}
       aria-label={label}
       {...stylex.props(styles.fill, styles.distance)}
       inputMode="decimal"
@@ -851,24 +1019,25 @@ function DistanceInput({ label, miles, dayProps, onCommit }: DistanceInputProps)
       {...dayProps}
       onFocus={() => {
         dayProps.onFocus();
-        setDraft(miles === null ? '' : String(miles));
+        showRaw(miles);
       }}
       onChange={(e) => setDraft(e.currentTarget.value)}
       onBlur={() => {
-        const parsed = cancelled.current ? undefined : parseDistance(draft ?? '');
-        cancelled.current = false;
-        setDraft(null);
-        if (parsed !== undefined && parsed !== miles) {
-          onCommit(parsed);
+        if (draft !== null) {
+          commit(draft);
         }
+        setDraft(null);
       }}
       onKeyDown={(e) => {
         dayProps.onKeyDown(e);
-        if (e.key === 'Escape') {
-          cancelled.current = true;
+        if (e.defaultPrevented) {
+          return;
         }
-        if (e.key === 'Enter' || e.key === 'Escape') {
-          e.currentTarget.blur();
+        if (e.key === 'Enter') {
+          showRaw(draft === null ? miles : (commit(draft) ?? miles));
+        } else if (e.key === 'Escape') {
+          e.preventDefault();
+          showRaw(miles);
         }
       }}
     />
@@ -885,6 +1054,8 @@ const FOCUS_RING = '2px solid #1a73e8';
 const LABEL_COLUMN = '8rem';
 const PANEL_WIDTH = '22.5rem';
 const NARROW = '@media (max-width: 700px)';
+// Keeps a cell scrolled into view clear of the sticky toolbar and column header, or on a phone just the header.
+const CELL_SCROLL_MARGIN = { default: `calc(${TOOLBAR_HEIGHT} + ${HEADER_HEIGHT})`, [NARROW]: HEADER_HEIGHT };
 const DAY_MIN = '6.5rem';
 const NOTES_FR = 2.2;
 
@@ -1055,6 +1226,7 @@ const styles = stylex.create({
     display: 'grid',
     gridTemplateColumns: COLUMNS,
     gridTemplateRows: `repeat(3, ${ROW_HEIGHT})`,
+    gridAutoFlow: 'column',
     borderBottomWidth: '1px',
     borderBottomStyle: 'solid',
     borderBottomColor: WEEK_LINE_COLOR,
@@ -1083,6 +1255,7 @@ const styles = stylex.create({
     backgroundColor: 'transparent',
     outline: { default: null, ':focus': FOCUS_RING },
     outlineOffset: { default: null, ':focus': '-2px' },
+    scrollMarginTop: CELL_SCROLL_MARGIN,
     userSelect: 'none',
     // Keeps a cell's content, such as a long description, from widening its column.
     contain: 'inline-size',
@@ -1107,6 +1280,7 @@ const styles = stylex.create({
     backgroundColor: 'transparent',
     outline: { default: null, ':focus': FOCUS_RING },
     outlineOffset: { default: null, ':focus': '-2px' },
+    scrollMarginTop: CELL_SCROLL_MARGIN,
   },
   workout: {
     appearance: 'none',
@@ -1155,8 +1329,7 @@ const styles = stylex.create({
     pointerEvents: 'none',
   },
   deviationCorner: { borderTopColor: '#e8710a' },
-  // Tints the three cells of the day the inspector or a popover shows, leaving the focus ring as the
-  // only outline. Being absolutely positioned, it takes its grid area without moving the auto-placed
+  // Tints the three cells of the focused day, leaving the focus ring as the only outline. Being absolutely positioned, it takes its grid area without moving the auto-placed
   // cells.
   highlight: {
     position: 'absolute',
@@ -1165,6 +1338,32 @@ const styles = stylex.create({
     zIndex: 1,
     backgroundColor: 'rgba(26, 115, 232, 0.1)',
     pointerEvents: 'none',
+  },
+  day: { display: 'contents' },
+  // The day's group sets the side, through custom properties, as the pointer moves over it.
+  openDay: {
+    position: 'absolute',
+    top: '50%',
+    left: `var(${OPEN_LEFT}, auto)`,
+    right: `var(${OPEN_RIGHT}, 3px)`,
+    zIndex: 2,
+    display: 'flex',
+    alignItems: 'center',
+    justifyContent: 'center',
+    width: '1.3rem',
+    height: '1.3rem',
+    padding: 0,
+    borderWidth: '1px',
+    borderStyle: 'solid',
+    borderColor: 'rgba(0, 0, 0, 0.15)',
+    borderRadius: '4px',
+    font: '13px system-ui, -apple-system, "Segoe UI", sans-serif',
+    color: '#3c4043',
+    backgroundColor: { default: '#fff', ':hover': '#f1f3f4' },
+    cursor: 'pointer',
+    transform: 'translateY(-50%)',
+    opacity: { default: 0, [stylex.when.ancestor(':hover')]: 1 },
+    pointerEvents: { default: 'none', [stylex.when.ancestor(':hover')]: 'auto' },
   },
   dayNote: {
     display: 'flex',

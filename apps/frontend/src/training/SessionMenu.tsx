@@ -11,11 +11,6 @@ interface SessionMenuProps {
   /** The session the menu acts on; null on a day without sessions. */
   view: SessionView | null;
   anchor: Anchor;
-  /**
-   * `cell` is the grid's right-click menu, acting on the day's first session; `inspector` is the
-   * inspector's More menu, acting on the selected session.
-   */
-  variant: 'cell' | 'inspector';
   choices: TypeChoices;
   send: (bodies: readonly ActionBody[]) => void;
   newSessionId: () => string;
@@ -25,11 +20,10 @@ interface SessionMenuProps {
 
 const WIDTH = 230;
 
-/** The actions on a session that the grid's cells don't offer, in a popover menu. */
+/** The inspector's More menu: the actions on the selected session that its form doesn't offer. */
 export function SessionMenu(props: SessionMenuProps) {
-  const { day, view, anchor, variant, choices, send, onOpenInspector, onClose } = props;
+  const { day, view, anchor, choices, send, onOpenInspector, onClose } = props;
   const [moving, setMoving] = useState(false);
-  const label = `${variant === 'cell' ? 'Day' : 'Session'} actions`;
 
   if (moving && view) {
     return (
@@ -56,20 +50,6 @@ export function SessionMenu(props: SessionMenuProps) {
     onOpenInspector(day.date, id);
     onClose();
   };
-  const skip: MenuItem = {
-    label: session?.skipped === true ? 'Mark not skipped' : 'Mark skipped',
-    disabled: !session,
-    onSelect: act(
-      session ? [{ name: 'patchSession', version: 1, args: { id: session.id, skipped: !session.skipped } }] : [],
-    ),
-  };
-  const backToPlan: MenuItem = {
-    label: 'Back to plan',
-    disabled: !view?.actual,
-    onSelect: act(
-      session ? [{ name: 'deleteDetail', version: 1, args: { sessionId: session.id, kind: 'actual' } }] : [],
-    ),
-  };
   const move: MenuItem = { label: 'Move to another day…', disabled: !session, onSelect: () => setMoving(true) };
   const remove: MenuItem = {
     label: 'Delete session',
@@ -79,44 +59,28 @@ export function SessionMenu(props: SessionMenuProps) {
     onSelect: act(session ? [{ name: 'deleteSession', version: 1, args: { id: session.id } }] : []),
   };
 
-  const items: MenuItem[] =
-    variant === 'cell'
+  const items: MenuItem[] = [
+    { label: 'Add another session', onSelect: addSession },
+    ...SPORTS.filter((sport) => session !== undefined && sport !== session.sport).map((sport): MenuItem => ({
+      label: `Change to ${SPORT_NAMES[sport].toLowerCase()}`,
+      onSelect: act(session ? [{ name: 'patchSession', version: 1, args: { id: session.id, sport } }] : []),
+    })),
+    ...(session !== undefined && day.sessions[0]?.session !== session
       ? [
           {
-            label: 'Open in inspector',
-            onSelect: () => {
-              onOpenInspector(day.date, null);
-              onClose();
-            },
+            label: 'Show first in the grid',
+            onSelect: act([
+              { name: 'moveSession', version: 1, args: { id: session.id, target: { firstOn: day.date } } },
+            ]),
           },
-          { label: 'Add session', onSelect: addSession },
-          skip,
-          backToPlan,
-          move,
-          remove,
         ]
-      : [
-          { label: 'Add another session', onSelect: addSession },
-          ...SPORTS.filter((sport) => session !== undefined && sport !== session.sport).map((sport): MenuItem => ({
-            label: `Change to ${SPORT_NAMES[sport].toLowerCase()}`,
-            onSelect: act(session ? [{ name: 'patchSession', version: 1, args: { id: session.id, sport } }] : []),
-          })),
-          ...(session !== undefined && day.sessions[0]?.session !== session
-            ? [
-                {
-                  label: 'Show first in the grid',
-                  onSelect: act([
-                    { name: 'moveSession', version: 1, args: { id: session.id, target: { firstOn: day.date } } },
-                  ]),
-                },
-              ]
-            : []),
-          move,
-          remove,
-        ];
+      : []),
+    move,
+    remove,
+  ];
 
   return (
-    <AnchoredPopover anchor={anchor} width={WIDTH} label={label} kind="menu" onClose={onClose}>
+    <AnchoredPopover anchor={anchor} width={WIDTH} label="Session actions" kind="menu" onClose={onClose}>
       {items.map((item) => (
         <MenuButton key={item.label} item={item} />
       ))}

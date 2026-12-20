@@ -7,26 +7,32 @@ import { longDate, sessionEditActions, sessionLabel, type DayView, type TypeChoi
 interface NotesPopoverProps {
   day: DayView;
   anchor: Anchor;
+  /** Typed text that replaces the first field's value, as an edit not yet committed. */
+  initialText?: string | undefined;
   choices: TypeChoices;
   send: (bodies: readonly ActionBody[]) => void;
   onClose: () => void;
 }
 
-/** Edits everything written about a day: each session's description and notes, and the day note. */
-export function NotesPopover({ day, anchor, choices, send, onClose }: NotesPopoverProps) {
+/**
+ * Edits everything written about a day: each session's description and notes, and the day note. Opens with the
+ * first field focused: the first session's description, or the day note on a day without sessions.
+ */
+export function NotesPopover({ day, anchor, initialText, choices, send, onClose }: NotesPopoverProps) {
   const title = `Notes · ${longDate(day.date)}`;
   const multiple = day.sessions.length > 1;
   return (
     <AnchoredPopover anchor={anchor} width={320} label={title} kind="dialog" onClose={onClose}>
       <div {...stylex.props(styles.body)}>
         <div {...stylex.props(styles.title)}>{title}</div>
-        {day.sessions.map((view) => (
+        {day.sessions.map((view, index) => (
           <section key={view.session.id} {...stylex.props(styles.session)} aria-label={sessionLabel(choices, view)}>
             {multiple && <div {...stylex.props(styles.sessionName)}>{sessionLabel(choices, view)}</div>}
             <TextField
               label="Description"
               placeholder="4×2400 threshold w/ 90″"
               italic
+              initialDraft={index === 0 ? initialText : undefined}
               value={view.effective.description ?? ''}
               onCommit={(text) => send(sessionEditActions(view, { field: 'description', value: text }, choices))}
             />
@@ -44,6 +50,7 @@ export function NotesPopover({ day, anchor, choices, send, onClose }: NotesPopov
         <TextField
           label="Day note"
           placeholder="Travel, weather…"
+          initialDraft={day.sessions.length === 0 ? initialText : undefined}
           value={day.dayNote}
           onCommit={(text) =>
             send([{ name: 'setNote', version: 1, args: { scope: 'day', date: day.date, body: text } }])

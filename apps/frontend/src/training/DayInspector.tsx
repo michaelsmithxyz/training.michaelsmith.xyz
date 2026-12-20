@@ -17,6 +17,7 @@ import {
   IconButton,
   TextField,
   anchorTo,
+  focusables,
   icons,
   styles as controls,
   useIsPhone,
@@ -33,6 +34,7 @@ import {
   roundMiles,
   sessionLabel,
   typeColor,
+  type DayEdit,
   type SessionView,
   type TypeChoices,
 } from './view.ts';
@@ -71,6 +73,21 @@ export function DayInspector({
   const [menuAnchor, setMenuAnchor] = useState<Anchor | null>(null);
   const runMiles = day.allRunsSkipped ? 0 : (day.miles ?? 0);
   const phone = useIsPhone();
+  // An edit in an empty day's form creates a session, whose form replaces it along with the focused field. The
+  // field of the same name in the new form takes focus instead.
+  const body = useRef<HTMLDivElement>(null);
+  const refocus = useRef<string | null>(null);
+  useLayoutEffect(() => {
+    const name = refocus.current;
+    refocus.current = null;
+    if (name !== null && body.current && document.activeElement === document.body) {
+      fieldNamed(body.current, name)?.focus();
+    }
+  });
+  const editEmptyDay = (name: string, edit: DayEdit) => {
+    refocus.current = phone ? null : name;
+    send(dayEditActions(day, edit, choices, newSessionId));
+  };
 
   return (
     <>
@@ -97,7 +114,7 @@ export function DayInspector({
           </IconButton>
         )}
       </div>
-      <div {...stylex.props(styles.body)}>
+      <div ref={body} data-panel-body="" {...stylex.props(styles.body)}>
         {day.sessions.length > 1 && (
           <div role="tablist" aria-label="Sessions" {...stylex.props(styles.tabs)}>
             {day.sessions.map((view) => (
@@ -128,9 +145,7 @@ export function DayInspector({
             <TypeField
               typeId={null}
               choices={choices}
-              onChange={(typeId) =>
-                send(dayEditActions(day, { field: 'typeId', value: typeId }, choices, newSessionId))
-              }
+              onChange={(typeId) => editEmptyDay('Workout', { field: 'typeId', value: typeId })}
             />
             <TextField
               label="Miles"
@@ -140,7 +155,7 @@ export function DayInspector({
               onCommit={(text) => {
                 const miles = parseDistance(text);
                 if (miles !== undefined) {
-                  send(dayEditActions(day, { field: 'miles', value: miles }, choices, newSessionId));
+                  editEmptyDay('Miles', { field: 'miles', value: miles });
                 }
               }}
             />
@@ -162,7 +177,6 @@ export function DayInspector({
           day={day}
           view={selected}
           anchor={menuAnchor}
-          variant="inspector"
           choices={choices}
           send={send}
           newSessionId={newSessionId}
@@ -171,6 +185,15 @@ export function DayInspector({
         />
       )}
     </>
+  );
+}
+
+/** The control in `container` labeled `name`, by its `aria-label` or the text that starts its `<label>`. */
+function fieldNamed(container: HTMLElement, name: string): HTMLElement | undefined {
+  return focusables(container).find(
+    (control) =>
+      control.getAttribute('aria-label') === name ||
+      (control instanceof HTMLInputElement && control.labels?.[0]?.firstChild?.textContent === name),
   );
 }
 

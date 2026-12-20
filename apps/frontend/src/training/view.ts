@@ -308,6 +308,11 @@ export function isVisibleType(choices: TypeChoices, typeId: string | null): type
 const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'] as const;
 const WEEKDAYS = ['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday', 'Sunday'] as const;
 
+/** The YYYY-MM-DD date `days` days after `date`, or before it when `days` is negative. */
+export function addDays(date: string, days: number): string {
+  return new Date(Date.parse(`${date}T00:00:00Z`) + days * DAY_MS).toISOString().slice(0, 10);
+}
+
 /** Formats a YYYY-MM-DD date as "Thursday, Dec 17". */
 export function longDate(date: string): string {
   const day = new Date(`${date}T00:00:00Z`);

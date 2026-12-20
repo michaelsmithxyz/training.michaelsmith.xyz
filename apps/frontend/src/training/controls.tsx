@@ -7,19 +7,21 @@ import {
   useState,
   useSyncExternalStore,
   type ChangeEvent,
+  type FocusEvent,
   type KeyboardEvent,
   type ReactNode,
   type RefObject,
 } from 'react';
 
 /**
- * Keeps typed text local until the field loses focus, then commits it if it changed, so an edit
- * becomes one action rather than one per keystroke. Enter and Escape both finish the edit by leaving
- * the field; in a multi-line field, Shift+Enter or Option+Enter inserts a line break, as Enter alone does
- * on a touch screen, whose keyboard has no modifiers.
+ * Keeps typed text local until the field loses focus or Enter is pressed, then commits it if it changed, so an
+ * edit becomes one action rather than one per keystroke. On a touch screen Enter also leaves the field, closing
+ * the keyboard. Escape reverts an uncommitted edit, and otherwise is left to whatever contains the field. In a
+ * multi-line field, Shift+Enter or Option+Enter inserts a line break, as Enter alone does on a touch screen,
+ * whose keyboard has no modifiers.
  */
-export function useDraft(value: string, onCommit: (text: string) => void) {
-  const [draft, setDraft] = useState<string | null>(null);
+export function useDraft(value: string, onCommit: (text: string) => void, initialDraft: string | null = null) {
+  const [draft, setDraft] = useState<string | null>(initialDraft);
   return {
     value: draft ?? value,
     onChange: (e: ChangeEvent<HTMLInputElement | HTMLTextAreaElement>) => setDraft(e.currentTarget.value),
@@ -30,15 +32,30 @@ export function useDraft(value: string, onCommit: (text: string) => void) {
       setDraft(null);
     },
     onKeyDown: (e: KeyboardEvent<HTMLInputElement | HTMLTextAreaElement>) => {
-      const lineBreak =
-        e.shiftKey ||
-        e.altKey ||
-        (e.currentTarget instanceof HTMLTextAreaElement && window.matchMedia('(pointer: coarse)').matches);
-      const finishes = e.key === 'Escape' || (e.key === 'Enter' && !lineBreak && !e.nativeEvent.isComposing);
-      if (finishes) {
-        e.preventDefault();
-        e.currentTarget.blur();
+      const edited = draft !== null && draft !== value;
+      if (e.key === 'Escape') {
+        if (edited) {
+          e.preventDefault();
+          setDraft(null);
+        }
+        return;
       }
+      if (e.key !== 'Enter' || e.nativeEvent.isComposing) {
+        return;
+      }
+      const touch = window.matchMedia('(pointer: coarse)').matches;
+      if (e.shiftKey || e.altKey || (e.currentTarget instanceof HTMLTextAreaElement && touch)) {
+        return;
+      }
+      e.preventDefault();
+      if (touch) {
+        e.currentTarget.blur();
+        return;
+      }
+      if (edited) {
+        onCommit(draft);
+      }
+      setDraft(null);
     },
   };
 }
@@ -55,6 +72,8 @@ interface TextFieldProps {
   italic?: boolean;
   /** Labels the field for assistive technology only. */
   hideLabel?: boolean;
+  /** Text that replaces the value as an uncommitted edit when the field first shows, with the caret after it. */
+  initialDraft?: string | undefined;
 }
 
 /** A labeled text input or textarea that commits on blur, and on Enter for single-line fields. */
@@ -68,8 +87,15 @@ export function TextField({
   align,
   italic = false,
   hideLabel = false,
+  initialDraft,
 }: TextFieldProps) {
-  const draft = useDraft(value, onCommit);
+  const draft = {
+    ...useDraft(value, onCommit, initialDraft),
+    ...(initialDraft !== undefined && {
+      onFocus: (e: FocusEvent<HTMLInputElement | HTMLTextAreaElement>) =>
+        e.currentTarget.setSelectionRange(e.currentTarget.value.length, e.currentTarget.value.length),
+    }),
+  };
   const control = multiline ? (
     <textarea
       {...stylex.props(styles.control, styles.textarea)}
@@ -230,7 +256,7 @@ const GAP = 2;
 const FOCUSABLE = 'input:not(:disabled), textarea:not(:disabled), select:not(:disabled), button:not(:disabled)';
 
 /** The controls in `container` that Tab moves between, in document order. */
-function focusables(container: HTMLElement): HTMLElement[] {
+export function focusables(container: HTMLElement): HTMLElement[] {
   return [...container.querySelectorAll<HTMLElement>(FOCUSABLE)].filter((element) => element.tabIndex >= 0);
 }
 const MARGIN = 8;
@@ -251,11 +277,14 @@ interface AnchoredPopoverProps {
  * Shows its children in a popover below `anchor`, or above it when there is no room below, kept inside
  * the viewport; on a phone, in a sheet along the bottom of the window above the keyboard. When it opens, it focuses the child marked `data-initial-focus`, else its first
  * control; in a dialog, Tab cycles through its controls. Escape and a press outside it call `onClose`,
- * after blurring the focused field inside it so a pending draft commits.
+ * after blurring the focused field inside it so a pending draft commits. When it closes with focus inside it,
+ * focus returns to the control that had it when it opened.
  */
 export function AnchoredPopover({ anchor, width, label, kind, owner, onClose, children }: AnchoredPopoverProps) {
   const ref = useRef<HTMLDivElement>(null);
   const phone = useIsPhone();
+  // The control that had focus when the popover opened, before the popover moves focus inside it.
+  const [opener] = useState(() => document.activeElement);
   const dismiss = useEffectEvent(() => {
     const focused = document.activeElement;
     if (focused instanceof HTMLElement && ref.current?.contains(focused) === true) {
@@ -293,11 +322,21 @@ export function AnchoredPopover({ anchor, width, label, kind, owner, onClose, ch
   // A control can't take focus while its popover is hidden, so focus moves in only once it shows.
   useLayoutEffect(() => {
     const popover = ref.current;
-    if (popover) {
-      const initial = popover.querySelector<HTMLElement>('[data-initial-focus]') ?? focusables(popover).at(0);
-      initial?.focus({ preventScroll: true });
+    if (!popover) {
+      return;
     }
-  }, []);
+    const initial = popover.querySelector<HTMLElement>('[data-initial-focus]') ?? focusables(popover).at(0);
+    initial?.focus({ preventScroll: true });
+    // Once the popover is gone, which drops focus inside it to the body, focus returns to the opener.
+    return () => {
+      queueMicrotask(() => {
+        const focused = document.activeElement;
+        if (!popover.isConnected && opener instanceof HTMLElement && (focused === null || focused === document.body)) {
+          opener.focus({ preventScroll: true });
+        }
+      });
+    };
+  }, [opener]);
 
   // A manual popover, because an auto popover's light dismiss closes a menu that a right-click opened
   // as soon as the button comes back up.
@@ -310,7 +349,10 @@ export function AnchoredPopover({ anchor, width, label, kind, owner, onClose, ch
       }
     };
     const onKeyDown = (e: globalThis.KeyboardEvent) => {
-      if (e.key === 'Escape') {
+      // A field inside that reverts an edit on Escape keeps the popover open.
+      if (e.key === 'Escape' && !e.defaultPrevented) {
+        // Keeps the Escape from also closing the side panel the popover may sit in.
+        e.preventDefault();
         dismiss();
       }
     };

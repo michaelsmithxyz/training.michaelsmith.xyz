@@ -6,13 +6,14 @@ import {
   type TrainingState,
 } from '@michaelsmithxyz/training-model';
 import * as stylex from '@stylexjs/stylex';
-import { memo, useCallback, useLayoutEffect, useState } from 'react';
+import { memo, useCallback, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent } from 'react';
 import { flushSync } from 'react-dom';
 
 import { AnchoredPopover, anchorTo, useDraft, type Anchor } from './controls.tsx';
 import {
   DAY_INDEXES,
   SPORT_NAMES,
+  addDays,
   isVisibleType,
   typeColor,
   weekRange,
@@ -25,6 +26,7 @@ const WEEKDAYS = ['MON', 'TUE', 'WED', 'THU', 'FRI', 'SAT', 'SUN'] as const;
 const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'] as const;
 const DAY_MS = 86_400_000;
 const WEEK_MS = 7 * DAY_MS;
+const ROW_STEPS: Partial<Record<string, number>> = { ArrowUp: -1, ArrowDown: 1 };
 
 // The list renders a window of weeks around the current one and grows it by CHUNK weeks whenever the
 // user scrolls within EDGE pixels of either end.
@@ -53,7 +55,11 @@ interface WeekListProps {
   years: readonly number[];
   /** A day to open on, or scroll to and center, and focus; each new object scrolls again. */
   reveal: { readonly date: string } | null;
+  /** The focused day, which the list tints and keeps in view. */
+  focusDate: string;
   send: (bodies: readonly ActionBody[]) => void;
+  /** Called when a day's row takes focus. Must keep its identity across renders, as must `onOpenDay`. */
+  onFocusDay: (date: string) => void;
   /** Must keep its identity across renders, so unchanged weeks skip re-rendering. */
   onOpenDay: (date: string) => void;
 }
@@ -61,15 +67,29 @@ interface WeekListProps {
 /**
  * The weeks of `years` as one scrolling list with a row per day, opened on the week of `reveal` or else the
  * current week. It's the phone layout's main view and the desktop's side panel. Only the weeks near those scrolled into view are rendered. Days before today are
- * faded, and tapping a day calls `onOpenDay`. Tapping a week's note, or Add week note, edits it in a sheet.
+ * faded, and tapping a day calls `onOpenDay`. Up and Down move focus to the previous or next day. Tapping a
+ * week's note, or Add week note, edits it in a sheet.
  */
-export function WeekList({ state, choices, today, years, reveal, send, onOpenDay }: WeekListProps) {
+export function WeekList({
+  state,
+  choices,
+  today,
+  years,
+  reveal,
+  focusDate,
+  send,
+  onFocusDay,
+  onOpenDay,
+}: WeekListProps) {
   const firstYear = years.at(0) ?? Number(today.slice(0, 4));
   const lastYear = years.at(-1) ?? firstYear;
-  const bounds = {
-    first: isoDate(mondayOf({ year: firstYear, week: 1 })),
-    last: isoDate(mondayOf({ year: lastYear, week: isoWeeksInYear(lastYear) })),
-  };
+  const bounds = useMemo(
+    () => ({
+      first: isoDate(mondayOf({ year: firstYear, week: 1 })),
+      last: isoDate(mondayOf({ year: lastYear, week: isoWeeksInYear(lastYear) })),
+    }),
+    [firstYear, lastYear],
+  );
   const [openingWeek] = useState(() => mondayOfDate(reveal?.date ?? today));
   const [range, setRange] = useState<Range>(() =>
     clampRange({ first: addWeeks(openingWeek, -WEEKS_BEFORE), count: WEEKS_BEFORE + 1 + WEEKS_AFTER }, bounds),
@@ -105,6 +125,35 @@ export function WeekList({ state, choices, today, years, reveal, send, onOpenDay
     }
   }, [reveal]);
 
+  // Keeps the focused day in view when focus moves to it from elsewhere, such as the grid.
+  const listRef = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => {
+    if (listRef.current?.contains(document.activeElement) !== true) {
+      document.getElementById(weekListDayId(focusDate))?.scrollIntoView({ block: 'nearest' });
+    }
+  }, [focusDate]);
+
+  // A day whose row should take focus once the range has grown to render it.
+  const pendingFocus = useRef<string | null>(null);
+  useLayoutEffect(() => {
+    if (pendingFocus.current !== null) {
+      document.getElementById(weekListDayId(pendingFocus.current))?.focus();
+      pendingFocus.current = null;
+    }
+  });
+  const moveFocus = useCallback(
+    (date: string) => {
+      const row = document.getElementById(weekListDayId(date));
+      if (row) {
+        row.focus();
+      } else if (date >= bounds.first && date <= addDays(bounds.last, 6)) {
+        pendingFocus.current = date;
+        setRange((current) => including(current, mondayOfDate(date), bounds));
+      }
+    },
+    [bounds],
+  );
+
   const [editing, setEditing] = useState<{ monday: string; anchor: Anchor } | null>(null);
   const editNote = useCallback((monday: string, anchor: Anchor) => setEditing({ monday, anchor }), []);
   const editingWeek = editing && derived.weeks.find((week) => week.monday === editing.monday);
@@ -112,6 +161,7 @@ export function WeekList({ state, choices, today, years, reveal, send, onOpenDay
   const currentYear = Number(today.slice(0, 4));
   return (
     <div
+      ref={listRef}
       {...stylex.props(styles.list)}
       onScroll={(e) => {
         const element = e.currentTarget;
@@ -138,6 +188,9 @@ export function WeekList({ state, choices, today, years, reveal, send, onOpenDay
           choices={choices}
           today={today}
           showYear={Number(week.monday.slice(0, 4)) !== currentYear}
+          focusDate={week.days.some((day) => day.date === focusDate) ? focusDate : null}
+          onFocusDay={onFocusDay}
+          onMoveFocus={moveFocus}
           onOpenDay={onOpenDay}
           onEditNote={editNote}
         />
@@ -240,6 +293,10 @@ interface WeekSectionProps {
   choices: TypeChoices;
   today: string;
   showYear: boolean;
+  /** The focused day, if it's in this week. */
+  focusDate: string | null;
+  onFocusDay: (date: string) => void;
+  onMoveFocus: (date: string) => void;
   onOpenDay: (date: string) => void;
   onEditNote: (monday: string, anchor: Anchor) => void;
 }
@@ -249,6 +306,9 @@ const WeekSection = memo(function WeekSection({
   choices,
   today,
   showYear,
+  focusDate,
+  onFocusDay,
+  onMoveFocus,
   onOpenDay,
   onEditNote,
 }: WeekSectionProps) {
@@ -273,6 +333,15 @@ const WeekSection = memo(function WeekSection({
           weekday={WEEKDAYS[index]}
           choices={choices}
           today={today}
+          focused={week.days[index].date === focusDate}
+          onFocus={() => onFocusDay(week.days[index].date)}
+          onKeyDown={(e) => {
+            const step = e.altKey || e.ctrlKey || e.metaKey || e.shiftKey ? 0 : (ROW_STEPS[e.key] ?? 0);
+            if (step !== 0) {
+              e.preventDefault();
+              onMoveFocus(addDays(week.days[index].date, step));
+            }
+          }}
           onOpen={() => onOpenDay(week.days[index].date)}
         />
       ))}
@@ -293,11 +362,14 @@ interface DayRowProps {
   weekday: string;
   choices: TypeChoices;
   today: string;
+  focused: boolean;
+  onFocus: () => void;
+  onKeyDown: (e: KeyboardEvent) => void;
   onOpen: () => void;
 }
 
 /** One day: its workout type, description, and distance, marked as the grid marks notes, skips, and deviations. */
-function DayRow({ day, weekday, choices, today, onOpen }: DayRowProps) {
+function DayRow({ day, weekday, choices, today, focused, onFocus, onKeyDown, onOpen }: DayRowProps) {
   const type = isVisibleType(choices, day.typeId) ? choices.byId.get(day.typeId) : undefined;
   const sportName = day.sport !== null && day.sport !== 'run' ? SPORT_NAMES[day.sport] : null;
   const others = day.sessions.length - 1;
@@ -310,7 +382,10 @@ function DayRow({ day, weekday, choices, today, onOpen }: DayRowProps) {
         day.date < today && styles.past,
         day.date === today && styles.today,
         day.skipped && styles.skipped,
+        focused && styles.focused,
       )}
+      onFocus={onFocus}
+      onKeyDown={onKeyDown}
       onClick={onOpen}
     >
       <span {...stylex.props(styles.date)}>
@@ -411,6 +486,8 @@ const styles = stylex.create({
   },
   past: { opacity: 0.7 },
   today: { borderColor: '#1a73e8', boxShadow: 'inset 0 0 0 1px #1a73e8' },
+  // The grid's tint for the focused day, over the row's white background.
+  focused: { backgroundColor: '#e8f0fe' },
   skipped: { opacity: 0.45 },
   date: { flexShrink: 0, width: '2.4rem', display: 'flex', flexDirection: 'column', alignItems: 'center' },
   weekday: { fontSize: '11px', color: '#5f6368' },

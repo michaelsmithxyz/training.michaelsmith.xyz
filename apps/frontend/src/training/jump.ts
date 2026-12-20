@@ -1,6 +1,6 @@
 import { isoWeeksInYear, mondayOf } from '@michaelsmithxyz/training-model';
 
-import { longDate } from './view.ts';
+import { addDays, longDate } from './view.ts';
 
 const DAY_NAMES = ['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday', 'Sunday'] as const;
 const MONTHS = [
@@ -17,7 +17,6 @@ const MONTHS = [
   'November',
   'December',
 ] as const;
-const DAY_MS = 86_400_000;
 
 export interface JumpTarget {
   readonly label: string;
@@ -98,8 +97,4 @@ function validDate(year: number, month: number, day: number): string | null {
 
 function dayIndex(date: string): number {
   return (new Date(`${date}T00:00:00Z`).getUTCDay() + 6) % 7;
-}
-
-function addDays(date: string, days: number): string {
-  return new Date(new Date(`${date}T00:00:00Z`).getTime() + days * DAY_MS).toISOString().slice(0, 10);
 }
