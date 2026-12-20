@@ -120,7 +120,7 @@ describe('yearWeeks', () => {
 });
 
 describe('weekSessionNotes', () => {
-  test('lists the notes of each session that has some, labeled by weekday and workout', () => {
+  test('lists the notes of each session that has some, other than strength, labeled by weekday and workout', () => {
     const state = apply(BASE, {
       name: 'patchSession',
       version: 1,
@@ -129,10 +129,7 @@ describe('weekSessionNotes', () => {
 
     assert.deepEqual(
       weekSessionNotes(week10(state), choices).map(({ label, notes }) => [label, notes]),
-      [
-        ['Tue · THRESHOLD', '9:02, 9:00'],
-        ['Tue · Strength', 'Calf raises'],
-      ],
+      [['Tue · THRESHOLD', '9:02, 9:00']],
     );
   });
 });

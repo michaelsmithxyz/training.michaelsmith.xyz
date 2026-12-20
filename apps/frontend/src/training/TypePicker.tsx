@@ -165,8 +165,7 @@ function Option({ id, name, color, list, selectedId, onChoose }: OptionProps) {
       aria-selected={id === selectedId}
       data-type-id={id}
       // The list moves focus to the current type when it opens, as a native select does.
-      // oxlint-disable-next-line jsx-a11y/no-autofocus
-      autoFocus={id === list.focusId}
+      data-initial-focus={id === list.focusId ? '' : undefined}
       {...stylex.props(controls.menuItem, styles.option, id === selectedId && styles.selected)}
       onClick={() => onChoose(id)}
     >

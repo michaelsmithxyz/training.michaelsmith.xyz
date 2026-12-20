@@ -20,14 +20,13 @@ export function NotesPopover({ day, anchor, choices, send, onClose }: NotesPopov
     <AnchoredPopover anchor={anchor} width={320} label={title} kind="dialog" onClose={onClose}>
       <div {...stylex.props(styles.body)}>
         <div {...stylex.props(styles.title)}>{title}</div>
-        {day.sessions.map((view, i) => (
+        {day.sessions.map((view) => (
           <section key={view.session.id} {...stylex.props(styles.session)} aria-label={sessionLabel(choices, view)}>
             {multiple && <div {...stylex.props(styles.sessionName)}>{sessionLabel(choices, view)}</div>}
             <TextField
               label="Description"
               placeholder="4×2400 threshold w/ 90″"
               italic
-              initialFocus={i === 0}
               value={view.effective.description ?? ''}
               onCommit={(text) => send(sessionEditActions(view, { field: 'description', value: text }, choices))}
             />
@@ -45,7 +44,6 @@ export function NotesPopover({ day, anchor, choices, send, onClose }: NotesPopov
         <TextField
           label="Day note"
           placeholder="Travel, weather…"
-          initialFocus={day.sessions.length === 0}
           value={day.dayNote}
           onCommit={(text) =>
             send([{ name: 'setNote', version: 1, args: { scope: 'day', date: day.date, body: text } }])

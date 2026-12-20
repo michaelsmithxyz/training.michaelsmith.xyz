@@ -383,7 +383,7 @@ interface WeekBlockProps {
 const WeekBlock = memo(function WeekBlock({ week, choices, send, cells, isCurrent, highlightDate }: WeekBlockProps) {
   const label = `Week ${week.number}`;
   const editDay = (day: DayView, edit: DayEdit) => send(dayEditActions(day, edit, choices, uuidv7));
-  const weekNotes = useDraft(week.notes, false, (body) =>
+  const weekNotes = useDraft(week.notes, (body) =>
     send([{ name: 'setNote', version: 1, args: { scope: 'week', date: week.monday, body } }]),
   );
   const press = useLongPress(cells.openMenu);
@@ -430,7 +430,11 @@ const WeekBlock = memo(function WeekBlock({ week, choices, send, cells, isCurren
         );
       })}
       <div {...stylex.props(styles.cell, styles.notesCell)}>
-        <textarea aria-label={`${label} notes`} {...stylex.props(styles.weekNote)} {...weekNotes} />
+        <textarea
+          aria-label={`${label} notes`}
+          {...stylex.props(styles.weekNote, week.notes === '' && styles.emptyWeekNote)}
+          {...weekNotes}
+        />
         {sessionNotes.map((note) => (
           <button
             key={note.sessionId}
@@ -830,9 +834,11 @@ const styles = stylex.create({
     borderBottomStyle: 'solid',
     borderBottomColor: WEEK_LINE_COLOR,
     // Lets the browser skip layout and paint for weeks scrolled out of view. Its paint containment
-    // would clip the notes that a focused week shows over the week below, so focus lifts it.
-    contentVisibility: { default: 'auto', ':focus-within': 'visible' },
-    zIndex: { default: null, ':focus-within': 2 },
+    // would clip the notes that a hovered or focused week shows over the week below, so those lift it.
+    contentVisibility: { default: 'auto', ':hover': 'visible', ':focus-within': 'visible' },
+    // A hovered week sits below a focused one, so that hovering the week under notes being edited
+    // doesn't cover them.
+    zIndex: { default: null, ':hover': 1, ':focus-within': 2 },
     containIntrinsicSize: `auto calc(3 * ${ROW_HEIGHT})`,
   },
   // Every cell is a grid item; the first two rows of a week draw their own bottom gridline and the
@@ -946,8 +952,8 @@ const styles = stylex.create({
   muted: { color: '#5f6368' },
   ellipsis: { overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' },
   // The week note, then each session's notes. Notes longer than the week's three rows fade out at the
-  // bottom; while focused, the cell grows to fit them, covering the weeks below rather than resizing
-  // the row.
+  // bottom; while hovered or focused, the cell grows to fit them, covering the weeks below rather than
+  // resizing the row.
   notesCell: {
     gridColumn: 9,
     gridRow: '1 / span 3',
@@ -955,7 +961,7 @@ const styles = stylex.create({
     display: 'flex',
     flexDirection: 'column',
     boxSizing: 'border-box',
-    height: { default: '100%', ':focus-within': 'auto' },
+    height: { default: '100%', ':hover': 'auto', ':focus-within': 'auto' },
     minHeight: '100%',
     borderRightWidth: 0,
     padding: '0.3rem 0.4rem',
@@ -963,10 +969,15 @@ const styles = stylex.create({
     lineHeight: 1.45,
     maskImage: {
       default: 'linear-gradient(to bottom, #000 calc(100% - 0.9rem), transparent)',
+      ':hover': 'none',
       ':focus-within': 'none',
     },
-    backgroundColor: { default: 'transparent', ':focus-within': '#fff' },
-    boxShadow: { default: null, ':focus-within': '0 4px 12px rgba(0, 0, 0, 0.18)' },
+    backgroundColor: { default: 'transparent', ':hover': '#fff', ':focus-within': '#fff' },
+    boxShadow: {
+      default: null,
+      ':hover': '0 4px 12px rgba(0, 0, 0, 0.18)',
+      ':focus-within': '0 4px 12px rgba(0, 0, 0, 0.18)',
+    },
   },
   weekNote: {
     boxSizing: 'border-box',
@@ -988,6 +999,9 @@ const styles = stylex.create({
     fieldSizing: 'content',
     userSelect: 'text',
   },
+  // Without a week note, the field moves below the session notes and fills the rest of the cell, so
+  // a click in the empty space starts one.
+  emptyWeekNote: { order: 1, flexGrow: 1 },
   sessionNote: {
     display: 'block',
     width: '100%',

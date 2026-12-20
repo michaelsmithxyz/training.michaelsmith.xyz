@@ -117,8 +117,8 @@ export function SessionMenu(props: SessionMenuProps) {
 
   return (
     <AnchoredPopover anchor={anchor} width={WIDTH} label={label} kind="menu" onClose={onClose}>
-      {items.map((item, i) => (
-        <MenuButton key={item.label} item={item} first={i === 0} />
+      {items.map((item) => (
+        <MenuButton key={item.label} item={item} />
       ))}
     </AnchoredPopover>
   );

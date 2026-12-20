@@ -13,29 +13,25 @@ import {
 
 /**
  * Keeps typed text local until the field loses focus, then commits it if it changed, so an edit
- * becomes one action rather than one per keystroke. Escape reverts; Enter also commits when
- * `commitOnEnter` is set.
+ * becomes one action rather than one per keystroke. Enter and Escape both finish the edit by leaving
+ * the field; in a multi-line field, Shift+Enter or Option+Enter inserts a line break.
  */
-export function useDraft(value: string, commitOnEnter: boolean, onCommit: (text: string) => void) {
+export function useDraft(value: string, onCommit: (text: string) => void) {
   const [draft, setDraft] = useState<string | null>(null);
-  const cancelled = useRef(false);
   return {
     value: draft ?? value,
     onChange: (e: ChangeEvent<HTMLInputElement | HTMLTextAreaElement>) => setDraft(e.currentTarget.value),
     onBlur: () => {
-      if (!cancelled.current && draft !== null && draft !== value) {
+      if (draft !== null && draft !== value) {
         onCommit(draft);
       }
-      cancelled.current = false;
       setDraft(null);
     },
     onKeyDown: (e: KeyboardEvent<HTMLInputElement | HTMLTextAreaElement>) => {
-      if (e.key === 'Escape') {
-        cancelled.current = true;
-        // Keeps the Escape from also closing the panel or popover around the field.
-        e.stopPropagation();
-      }
-      if (e.key === 'Escape' || (commitOnEnter && e.key === 'Enter')) {
+      const finishes =
+        e.key === 'Escape' || (e.key === 'Enter' && !e.shiftKey && !e.altKey && !e.nativeEvent.isComposing);
+      if (finishes) {
+        e.preventDefault();
         e.currentTarget.blur();
       }
     },
@@ -54,8 +50,6 @@ interface TextFieldProps {
   italic?: boolean;
   /** Labels the field for assistive technology only. */
   hideLabel?: boolean;
-  /** Focuses the field on mount, for a popover moving focus into itself as a dialog does when it opens. */
-  initialFocus?: boolean;
 }
 
 /** A labeled text input or textarea that commits on blur, and on Enter for single-line fields. */
@@ -69,16 +63,13 @@ export function TextField({
   align,
   italic = false,
   hideLabel = false,
-  initialFocus = false,
 }: TextFieldProps) {
-  const draft = useDraft(value, !multiline, onCommit);
+  const draft = useDraft(value, onCommit);
   const control = multiline ? (
     <textarea
       {...stylex.props(styles.control, styles.textarea)}
       {...draft}
       placeholder={placeholder}
-      // oxlint-disable-next-line jsx-a11y/no-autofocus
-      autoFocus={initialFocus}
       {...(hideLabel ? { 'aria-label': label } : {})}
     />
   ) : (
@@ -87,8 +78,6 @@ export function TextField({
       {...draft}
       placeholder={placeholder}
       inputMode={inputMode}
-      // oxlint-disable-next-line jsx-a11y/no-autofocus
-      autoFocus={initialFocus}
       {...(hideLabel ? { 'aria-label': label } : {})}
     />
   );
@@ -180,6 +169,12 @@ export function anchorAt(pageX: number, pageY: number): Anchor {
 }
 
 const GAP = 2;
+const FOCUSABLE = 'input:not(:disabled), textarea:not(:disabled), select:not(:disabled), button:not(:disabled)';
+
+/** The controls in `container` that Tab moves between, in document order. */
+function focusables(container: HTMLElement): HTMLElement[] {
+  return [...container.querySelectorAll<HTMLElement>(FOCUSABLE)].filter((element) => element.tabIndex >= 0);
+}
 const MARGIN = 8;
 
 interface AnchoredPopoverProps {
@@ -196,8 +191,9 @@ interface AnchoredPopoverProps {
 
 /**
  * Shows its children in a popover below `anchor`, or above it when there is no room below, kept inside
- * the viewport. Escape and a press outside it call `onClose`, after blurring the focused field inside
- * it so a pending draft commits.
+ * the viewport. When it opens, it focuses the child marked `data-initial-focus`, else its first
+ * control; in a dialog, Tab cycles through its controls. Escape and a press outside it call `onClose`,
+ * after blurring the focused field inside it so a pending draft commits.
  */
 export function AnchoredPopover({ anchor, width, label, kind, owner, onClose, children }: AnchoredPopoverProps) {
   const ref = useRef<HTMLDivElement>(null);
@@ -232,6 +228,15 @@ export function AnchoredPopover({ anchor, width, label, kind, owner, onClose, ch
     popover.style.left = `${left}px`;
   }, [anchor, width]);
 
+  // A control can't take focus while its popover is hidden, so focus moves in only once it shows.
+  useLayoutEffect(() => {
+    const popover = ref.current;
+    if (popover) {
+      const initial = popover.querySelector<HTMLElement>('[data-initial-focus]') ?? focusables(popover).at(0);
+      initial?.focus({ preventScroll: true });
+    }
+  }, []);
+
   // A manual popover, because an auto popover's light dismiss closes a menu that a right-click opened
   // as soon as the button comes back up.
   useEffect(() => {
@@ -265,6 +270,15 @@ export function AnchoredPopover({ anchor, width, label, kind, owner, onClose, ch
       aria-label={label}
       {...stylex.props(styles.popover)}
       onKeyDown={(e) => {
+        if (kind === 'dialog' && e.key === 'Tab') {
+          const controls = focusables(e.currentTarget);
+          const edge = e.shiftKey ? controls.at(0) : controls.at(-1);
+          if (document.activeElement === edge) {
+            e.preventDefault();
+            (e.shiftKey ? controls.at(-1) : controls.at(0))?.focus();
+          }
+          return;
+        }
         if (kind === 'dialog' || (e.key !== 'ArrowDown' && e.key !== 'ArrowUp')) {
           return;
         }
@@ -291,15 +305,12 @@ export interface MenuItem {
   readonly separated?: boolean;
 }
 
-/** One item of a menu popover. The first item takes focus when the menu opens. */
-export function MenuButton({ item, first }: { item: MenuItem; first: boolean }) {
+/** One item of a menu popover. */
+export function MenuButton({ item }: { item: MenuItem }) {
   return (
     <button
       type="button"
       role="menuitem"
-      // A menu moves focus to its first item when it opens.
-      // oxlint-disable-next-line jsx-a11y/no-autofocus
-      autoFocus={first}
       disabled={item.disabled}
       {...stylex.props(
         styles.menuItem,

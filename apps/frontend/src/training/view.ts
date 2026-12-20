@@ -310,11 +310,11 @@ export interface SessionNote {
   readonly notes: string;
 }
 
-/** The notes of every session in the week that has some, in day and session order. */
+/** The notes of every session in the week that has some, except strength sessions, in day and session order. */
 export function weekSessionNotes(week: WeekView, choices: TypeChoices): SessionNote[] {
   return week.days.flatMap((day) =>
     day.sessions.flatMap(({ session, effective }) => {
-      if (session.notes === '') {
+      if (session.notes === '' || session.sport === 'strength') {
         return [];
       }
       const workout =
