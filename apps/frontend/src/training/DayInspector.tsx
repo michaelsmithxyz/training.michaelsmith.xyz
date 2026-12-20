@@ -1,0 +1,385 @@
+import {
+  formatDistance,
+  formatDuration,
+  isoWeekOf,
+  milesToMeters,
+  parseDistance,
+  parseDuration,
+  type ActionArgs,
+  type ActionBody,
+  type TrainingState,
+} from '@michaelsmithxyz/training-model';
+import * as stylex from '@stylexjs/stylex';
+import { useMemo, useState } from 'react';
+
+import { Icon, IconButton, TextField, anchorTo, icons, styles as controls, type Anchor } from './controls.tsx';
+import { SessionMenu } from './SessionMenu.tsx';
+import { TypePicker } from './TypePicker.tsx';
+import {
+  SPORT_NAMES,
+  dayEditActions,
+  dayViewOn,
+  longDate,
+  roundMiles,
+  sessionLabel,
+  type SessionView,
+  type TypeChoices,
+} from './view.ts';
+
+interface DayInspectorProps {
+  state: TrainingState;
+  date: string;
+  /** The session to show; the day's first session when null or not on this day. */
+  sessionId: string | null;
+  choices: TypeChoices;
+  send: (bodies: readonly ActionBody[]) => void;
+  newSessionId: () => string;
+  onSelect: (date: string, sessionId: string | null) => void;
+  onClose: () => void;
+}
+
+/**
+ * Shows and edits everything about one day: the selected session's plan, notes, skipped flag, and
+ * actual result, plus the day note. Days with several sessions get a tab per session.
+ */
+export function DayInspector({
+  state,
+  date,
+  sessionId,
+  choices,
+  send,
+  newSessionId,
+  onSelect,
+  onClose,
+}: DayInspectorProps) {
+  const day = useMemo(() => dayViewOn(state, date), [state, date]);
+  const selected = day.sessions.find(({ session }) => session.id === sessionId) ?? day.sessions[0] ?? null;
+  const [menuAnchor, setMenuAnchor] = useState<Anchor | null>(null);
+  const runMiles = day.allRunsSkipped ? 0 : (day.miles ?? 0);
+
+  return (
+    <>
+      <div {...stylex.props(styles.header)}>
+        <div>
+          <h2 {...stylex.props(styles.title)}>{longDate(date)}</h2>
+          <div {...stylex.props(styles.subtitle)}>
+            Week {isoWeekOf(new Date(`${date}T00:00:00Z`)).week}
+            {day.sessions.length > 1 && ` · ${day.sessions.length} sessions · ${formatDistance(runMiles)}`}
+          </div>
+        </div>
+        <IconButton label="Close inspector" onClick={onClose}>
+          <Icon>{icons.close}</Icon>
+        </IconButton>
+      </div>
+      <div {...stylex.props(styles.body)}>
+        {day.sessions.length > 1 && (
+          <div role="tablist" aria-label="Sessions" {...stylex.props(styles.tabs)}>
+            {day.sessions.map((view) => (
+              <button
+                key={view.session.id}
+                type="button"
+                role="tab"
+                aria-selected={view === selected}
+                {...stylex.props(styles.tab, view === selected && styles.selectedTab)}
+                onClick={() => onSelect(date, view.session.id)}
+              >
+                {sessionLabel(choices, view)}
+              </button>
+            ))}
+          </div>
+        )}
+
+        {selected ? (
+          <SessionForm
+            key={selected.session.id}
+            view={selected}
+            choices={choices}
+            send={send}
+            onOpenMenu={setMenuAnchor}
+          />
+        ) : (
+          <div {...stylex.props(styles.row)}>
+            <TypeField
+              typeId={null}
+              choices={choices}
+              onChange={(typeId) =>
+                send(dayEditActions(day, { field: 'typeId', value: typeId }, choices, newSessionId))
+              }
+            />
+            <TextField
+              label="Miles"
+              inputMode="decimal"
+              align="end"
+              value=""
+              onCommit={(text) => {
+                const miles = parseDistance(text);
+                if (miles !== undefined) {
+                  send(dayEditActions(day, { field: 'miles', value: miles }, choices, newSessionId));
+                }
+              }}
+            />
+          </div>
+        )}
+
+        <div {...stylex.props(styles.dayNote)}>
+          <TextField
+            label="Day note"
+            placeholder="Travel, weather…"
+            value={day.dayNote}
+            onCommit={(text) => send([{ name: 'setNote', version: 1, args: { scope: 'day', date, body: text } }])}
+          />
+        </div>
+      </div>
+      {menuAnchor && (
+        <SessionMenu
+          state={state}
+          day={day}
+          view={selected}
+          anchor={menuAnchor}
+          variant="inspector"
+          choices={choices}
+          send={send}
+          newSessionId={newSessionId}
+          onOpenInspector={onSelect}
+          onClose={() => setMenuAnchor(null)}
+        />
+      )}
+    </>
+  );
+}
+
+interface SessionFormProps {
+  view: SessionView;
+  choices: TypeChoices;
+  send: (bodies: readonly ActionBody[]) => void;
+  onOpenMenu: (anchor: Anchor) => void;
+}
+
+/** The selected session's fields. The plan comes first; the actual result opens on request. */
+function SessionForm({ view, choices, send, onOpenMenu }: SessionFormProps) {
+  const { session, planned, actual } = view;
+  const [showActual, setShowActual] = useState(false);
+  const isRun = session.sport === 'run';
+  const patch = (kind: 'planned' | 'actual', fields: ActionArgs<'patchDetail'>['fields']) =>
+    send([{ name: 'patchDetail', version: 1, args: { sessionId: session.id, kind, fields } }]);
+  const plannedMeters = planned?.distanceM ?? null;
+  const actualMeters = actual?.distanceM ?? null;
+  const plannedMiles = plannedMeters === null ? null : roundMiles(plannedMeters);
+  const actualMiles = actualMeters === null ? null : roundMiles(actualMeters);
+  const actualSeconds = actual?.durationS ?? null;
+
+  return (
+    <>
+      {isRun ? (
+        <div {...stylex.props(styles.row)}>
+          <TypeField
+            typeId={planned?.typeId ?? null}
+            choices={choices}
+            onChange={(typeId) => patch('planned', { typeId })}
+          />
+          <TextField
+            label="Miles"
+            inputMode="decimal"
+            align="end"
+            value={plannedMiles === null ? '' : String(plannedMiles)}
+            onCommit={(text) => {
+              const miles = parseDistance(text);
+              if (miles !== undefined) {
+                patch('planned', { distanceM: miles === null ? null : milesToMeters(miles) });
+              }
+            }}
+          />
+        </div>
+      ) : (
+        <div {...stylex.props(styles.sport)}>{SPORT_NAMES[session.sport]}</div>
+      )}
+      <TextField
+        label="Description"
+        placeholder="4×2400 threshold w/ 90″"
+        value={planned?.description ?? ''}
+        onCommit={(text) => patch('planned', { description: text === '' ? null : text })}
+      />
+      <TextField
+        label="Notes and splits"
+        multiline
+        value={session.notes}
+        onCommit={(text) => send([{ name: 'patchSession', version: 1, args: { id: session.id, notes: text } }])}
+      />
+
+      {isRun && (actual !== null || showActual) && (
+        <div {...stylex.props(styles.actual)}>
+          <div {...stylex.props(styles.actualHeader)}>
+            <span {...stylex.props(styles.strong)}>Ran differently</span>
+            <button
+              type="button"
+              {...stylex.props(styles.link)}
+              onClick={() => {
+                setShowActual(false);
+                if (actual) {
+                  send([{ name: 'deleteDetail', version: 1, args: { sessionId: session.id, kind: 'actual' } }]);
+                }
+              }}
+            >
+              Back to plan
+            </button>
+          </div>
+          <div {...stylex.props(styles.row)}>
+            <TextField
+              label="Miles"
+              inputMode="decimal"
+              align="end"
+              placeholder={plannedMiles === null ? '' : String(plannedMiles)}
+              value={actualMiles === null ? '' : String(actualMiles)}
+              onCommit={(text) => {
+                const miles = parseDistance(text);
+                if (miles !== undefined) {
+                  patch('actual', { distanceM: miles === null ? null : milesToMeters(miles) });
+                }
+              }}
+            />
+            <TextField
+              label="Time"
+              placeholder="1:02:30"
+              value={actualSeconds === null ? '' : formatDuration(actualSeconds)}
+              onCommit={(text) => {
+                const seconds = parseDuration(text);
+                if (seconds !== undefined) {
+                  patch('actual', { durationS: seconds });
+                }
+              }}
+            />
+          </div>
+          {actualMiles !== null && actualMiles !== plannedMiles && (
+            <div {...stylex.props(styles.deviation)}>
+              Planned {plannedMiles === null ? 'no distance' : formatDistance(plannedMiles)} · ran{' '}
+              {formatDistance(actualMiles)}
+            </div>
+          )}
+        </div>
+      )}
+
+      <div {...stylex.props(styles.footer)}>
+        <label {...stylex.props(styles.checkbox)}>
+          <input
+            type="checkbox"
+            checked={session.skipped}
+            onChange={(e) =>
+              send([{ name: 'patchSession', version: 1, args: { id: session.id, skipped: e.currentTarget.checked } }])
+            }
+          />
+          Skipped
+        </label>
+        {isRun && actual === null && !showActual && (
+          <button type="button" {...stylex.props(styles.link)} onClick={() => setShowActual(true)}>
+            Ran differently…
+          </button>
+        )}
+        <span {...stylex.props(styles.spacer)} />
+        <button
+          type="button"
+          aria-label="More session actions"
+          title="More session actions"
+          {...stylex.props(controls.iconButton)}
+          onClick={(e) => onOpenMenu(anchorTo(e.currentTarget))}
+        >
+          <Icon>{icons.more}</Icon>
+        </button>
+      </div>
+    </>
+  );
+}
+
+interface TypeFieldProps {
+  typeId: string | null;
+  choices: TypeChoices;
+  onChange: (typeId: string | null) => void;
+}
+
+function TypeField({ typeId, choices, onChange }: TypeFieldProps) {
+  return (
+    <div {...stylex.props(controls.field, styles.grow)}>
+      <span aria-hidden="true">Workout</span>
+      <TypePicker
+        typeId={typeId}
+        choices={choices}
+        swatch
+        xstyle={TYPE_BUTTON}
+        aria-label="Workout"
+        onChange={onChange}
+      />
+    </div>
+  );
+}
+
+const styles = stylex.create({
+  header: {
+    display: 'flex',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: '0.5rem',
+    padding: '0.6rem 0.5rem 0.6rem 1rem',
+    borderBottomWidth: '1px',
+    borderBottomStyle: 'solid',
+    borderBottomColor: '#e1e3e1',
+  },
+  title: { margin: 0, fontSize: '16px', fontWeight: 600 },
+  subtitle: { marginTop: '0.15rem', fontSize: '13px', color: '#5f6368' },
+  body: {
+    display: 'flex',
+    flexDirection: 'column',
+    gap: '0.75rem',
+    padding: '0.9rem 1rem 1.2rem',
+  },
+  tabs: { display: 'flex', flexWrap: 'wrap', gap: '0.4rem' },
+  tab: {
+    minHeight: { default: '1.9rem', '@media (pointer: coarse)': '2.5rem' },
+    padding: '0 0.7rem',
+    borderWidth: '1px',
+    borderStyle: 'solid',
+    borderColor: '#dadce0',
+    borderRadius: '999px',
+    font: 'inherit',
+    fontSize: '13px',
+    fontVariantCaps: 'all-small-caps',
+    color: 'inherit',
+    backgroundColor: '#fff',
+    cursor: 'pointer',
+  },
+  selectedTab: { borderColor: '#1a73e8', color: '#0b57d0', backgroundColor: '#e8f0fe' },
+  row: { display: 'grid', gridTemplateColumns: 'minmax(0, 1.4fr) minmax(0, 1fr)', gap: '0.5rem' },
+  grow: { minWidth: 0 },
+  typeButton: { display: 'flex', alignItems: 'center', gap: '0.45rem', textAlign: 'left', cursor: 'pointer' },
+  sport: { fontVariantCaps: 'all-small-caps', fontSize: '16px', color: '#3c4043' },
+  actual: {
+    display: 'flex',
+    flexDirection: 'column',
+    gap: '0.5rem',
+    paddingTop: '0.6rem',
+    borderTopWidth: '1px',
+    borderTopStyle: 'solid',
+    borderTopColor: '#e1e3e1',
+  },
+  actualHeader: { display: 'flex', alignItems: 'baseline', justifyContent: 'space-between' },
+  strong: { fontWeight: 600 },
+  deviation: { fontSize: '13px', color: '#b06000' },
+  footer: { display: 'flex', alignItems: 'center', gap: '0.9rem' },
+  checkbox: { display: 'flex', alignItems: 'center', gap: '0.4rem', minHeight: '2rem' },
+  link: {
+    padding: '0.4rem 0',
+    borderWidth: 0,
+    font: 'inherit',
+    fontSize: '13px',
+    color: { default: '#0b57d0', ':hover': '#0842a0' },
+    backgroundColor: 'transparent',
+    cursor: 'pointer',
+  },
+  spacer: { flexGrow: 1 },
+  dayNote: {
+    paddingTop: '0.75rem',
+    borderTopWidth: '1px',
+    borderTopStyle: 'solid',
+    borderTopColor: '#e1e3e1',
+  },
+});
+
+const TYPE_BUTTON = [controls.control, styles.typeButton];

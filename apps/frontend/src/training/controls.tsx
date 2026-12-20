@@ -1,0 +1,402 @@
+import * as stylex from '@stylexjs/stylex';
+import {
+  useEffect,
+  useEffectEvent,
+  useLayoutEffect,
+  useRef,
+  useState,
+  type ChangeEvent,
+  type KeyboardEvent,
+  type ReactNode,
+  type RefObject,
+} from 'react';
+
+/**
+ * Keeps typed text local until the field loses focus, then commits it if it changed, so an edit
+ * becomes one action rather than one per keystroke. Escape reverts; Enter also commits when
+ * `commitOnEnter` is set.
+ */
+export function useDraft(value: string, commitOnEnter: boolean, onCommit: (text: string) => void) {
+  const [draft, setDraft] = useState<string | null>(null);
+  const cancelled = useRef(false);
+  return {
+    value: draft ?? value,
+    onChange: (e: ChangeEvent<HTMLInputElement | HTMLTextAreaElement>) => setDraft(e.currentTarget.value),
+    onBlur: () => {
+      if (!cancelled.current && draft !== null && draft !== value) {
+        onCommit(draft);
+      }
+      cancelled.current = false;
+      setDraft(null);
+    },
+    onKeyDown: (e: KeyboardEvent<HTMLInputElement | HTMLTextAreaElement>) => {
+      if (e.key === 'Escape') {
+        cancelled.current = true;
+        // Keeps the Escape from also closing the panel or popover around the field.
+        e.stopPropagation();
+      }
+      if (e.key === 'Escape' || (commitOnEnter && e.key === 'Enter')) {
+        e.currentTarget.blur();
+      }
+    },
+  };
+}
+
+interface TextFieldProps {
+  label: string;
+  value: string;
+  /** Receives the text when it changes; a caller that can't parse it ignores it and the field reverts. */
+  onCommit: (text: string) => void;
+  multiline?: boolean;
+  placeholder?: string;
+  inputMode?: 'decimal' | 'numeric';
+  align?: 'end';
+  italic?: boolean;
+  /** Labels the field for assistive technology only. */
+  hideLabel?: boolean;
+  /** Focuses the field on mount, for a popover moving focus into itself as a dialog does when it opens. */
+  initialFocus?: boolean;
+}
+
+/** A labeled text input or textarea that commits on blur, and on Enter for single-line fields. */
+export function TextField({
+  label,
+  value,
+  onCommit,
+  multiline = false,
+  placeholder,
+  inputMode,
+  align,
+  italic = false,
+  hideLabel = false,
+  initialFocus = false,
+}: TextFieldProps) {
+  const draft = useDraft(value, !multiline, onCommit);
+  const control = multiline ? (
+    <textarea
+      {...stylex.props(styles.control, styles.textarea)}
+      {...draft}
+      placeholder={placeholder}
+      // oxlint-disable-next-line jsx-a11y/no-autofocus
+      autoFocus={initialFocus}
+      {...(hideLabel ? { 'aria-label': label } : {})}
+    />
+  ) : (
+    <input
+      {...stylex.props(styles.control, align === 'end' && styles.alignEnd, italic && styles.italic)}
+      {...draft}
+      placeholder={placeholder}
+      inputMode={inputMode}
+      // oxlint-disable-next-line jsx-a11y/no-autofocus
+      autoFocus={initialFocus}
+      {...(hideLabel ? { 'aria-label': label } : {})}
+    />
+  );
+  return hideLabel ? (
+    control
+  ) : (
+    <label {...stylex.props(styles.field)}>
+      {label}
+      {control}
+    </label>
+  );
+}
+
+interface IconButtonProps {
+  label: string;
+  onClick: () => void;
+  disabled?: boolean;
+  expanded?: boolean;
+  children: ReactNode;
+}
+
+export function IconButton({ label, onClick, disabled = false, expanded, children }: IconButtonProps) {
+  return (
+    <button
+      type="button"
+      aria-label={label}
+      title={label}
+      aria-expanded={expanded}
+      disabled={disabled}
+      {...stylex.props(styles.iconButton)}
+      onClick={onClick}
+    >
+      {children}
+    </button>
+  );
+}
+
+/** Inline stroke icons, sized by the surrounding text. */
+export const icons = {
+  close: <path d="M6 6l12 12M18 6L6 18" />,
+  up: <path d="M6 15l6-6 6 6" />,
+  down: <path d="M6 9l6 6 6-6" />,
+  trash: <path d="M4 7h16M10 11v6M14 11v6M6 7l1 13h10l1-13M9 7V4h6v3" />,
+  archive: <path d="M3 4h18v4H3zM5 8v12h14V8M10 12h4" />,
+  restore: <path d="M4 12a8 8 0 1 0 3-6.2M4 4v4h4" />,
+  more: <path d="M5 12h.01M12 12h.01M19 12h.01" strokeWidth={3.5} />,
+  inspector: <path d="M4 4h16v16H4zM14 4v16" />,
+  search: <path d="M11 18a7 7 0 1 0 0-14 7 7 0 0 0 0 14zM20 20l-4-4" />,
+  settings: (
+    <path d="M12 15a3 3 0 1 0 0-6 3 3 0 0 0 0 6zM12 2v3M12 19v3M2 12h3M19 12h3M4.9 4.9 7 7M17 17l2.1 2.1M4.9 19.1 7 17M17 7l2.1-2.1" />
+  ),
+} as const;
+
+export function Icon({ children }: { children: ReactNode }) {
+  return (
+    <svg
+      width="16"
+      height="16"
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="2"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      aria-hidden="true"
+    >
+      {children}
+    </svg>
+  );
+}
+
+/** The span of page, in document coordinates, that a popover opens next to. */
+export interface Anchor {
+  readonly left: number;
+  /** The popover opens above this edge when there is no room below `bottom`. */
+  readonly top: number;
+  readonly bottom: number;
+}
+
+/** The area of `element`, in document coordinates. */
+export function anchorTo(element: Element): Anchor {
+  const rect = element.getBoundingClientRect();
+  return { left: rect.left + window.scrollX, top: rect.top + window.scrollY, bottom: rect.bottom + window.scrollY };
+}
+
+/** A point on the page, such as where a pointer was pressed. */
+export function anchorAt(pageX: number, pageY: number): Anchor {
+  return { left: pageX, top: pageY, bottom: pageY };
+}
+
+const GAP = 2;
+const MARGIN = 8;
+
+interface AnchoredPopoverProps {
+  anchor: Anchor;
+  width: number;
+  label: string;
+  /** In a menu or listbox, the arrow keys move between its `MenuButton`s or options. */
+  kind: 'dialog' | 'menu' | 'listbox';
+  /** The control that opened the popover, which can close it again without a press there dismissing it. */
+  owner?: RefObject<HTMLElement | null>;
+  onClose: () => void;
+  children: ReactNode;
+}
+
+/**
+ * Shows its children in a popover below `anchor`, or above it when there is no room below, kept inside
+ * the viewport. Escape and a press outside it call `onClose`, after blurring the focused field inside
+ * it so a pending draft commits.
+ */
+export function AnchoredPopover({ anchor, width, label, kind, owner, onClose, children }: AnchoredPopoverProps) {
+  const ref = useRef<HTMLDivElement>(null);
+  const dismiss = useEffectEvent(() => {
+    const focused = document.activeElement;
+    if (focused instanceof HTMLElement && ref.current?.contains(focused) === true) {
+      focused.blur();
+    }
+    onClose();
+  });
+
+  useLayoutEffect(() => {
+    const popover = ref.current;
+    if (!popover) {
+      return;
+    }
+    popover.showPopover();
+    popover.style.width = `${width}px`;
+    const viewTop = window.scrollY + MARGIN;
+    const viewBottom = window.scrollY + window.innerHeight - MARGIN;
+    const height = popover.offsetHeight;
+    let top = anchor.bottom + GAP;
+    if (top + height > viewBottom) {
+      const above = anchor.top - GAP - height;
+      top = above >= viewTop ? above : Math.max(viewTop, viewBottom - height);
+    }
+    const left = Math.max(
+      window.scrollX + MARGIN,
+      Math.min(anchor.left, window.scrollX + window.innerWidth - width - MARGIN),
+    );
+    popover.style.top = `${top}px`;
+    popover.style.left = `${left}px`;
+  }, [anchor, width]);
+
+  // A manual popover, because an auto popover's light dismiss closes a menu that a right-click opened
+  // as soon as the button comes back up.
+  useEffect(() => {
+    const onPointerDown = (e: PointerEvent) => {
+      const inside = (element: HTMLElement | null | undefined) =>
+        e.target instanceof Node && element?.contains(e.target) === true;
+      if (!inside(ref.current) && !inside(owner?.current)) {
+        dismiss();
+      }
+    };
+    const onKeyDown = (e: globalThis.KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        dismiss();
+      }
+    };
+    document.addEventListener('pointerdown', onPointerDown, true);
+    document.addEventListener('keydown', onKeyDown);
+    return () => {
+      document.removeEventListener('pointerdown', onPointerDown, true);
+      document.removeEventListener('keydown', onKeyDown);
+    };
+  }, [owner]);
+
+  return (
+    // The role is always menu, listbox, or dialog, all interactive, but comes from a prop the rule can't follow.
+    // oxlint-disable-next-line jsx-a11y/no-static-element-interactions
+    <div
+      ref={ref}
+      popover="manual"
+      role={kind}
+      aria-label={label}
+      {...stylex.props(styles.popover)}
+      onKeyDown={(e) => {
+        if (kind === 'dialog' || (e.key !== 'ArrowDown' && e.key !== 'ArrowUp')) {
+          return;
+        }
+        e.preventDefault();
+        const buttons = [
+          ...e.currentTarget.querySelectorAll<HTMLButtonElement>('[role="menuitem"]:not(:disabled), [role="option"]'),
+        ];
+        const index = buttons.findIndex((button) => button === document.activeElement);
+        const step = e.key === 'ArrowDown' ? 1 : -1;
+        buttons.at((index + step) % buttons.length)?.focus();
+      }}
+    >
+      {children}
+    </div>
+  );
+}
+
+export interface MenuItem {
+  readonly label: string;
+  readonly onSelect: () => void;
+  readonly disabled?: boolean;
+  readonly danger?: boolean;
+  /** Draws a separator above the item. */
+  readonly separated?: boolean;
+}
+
+/** One item of a menu popover. The first item takes focus when the menu opens. */
+export function MenuButton({ item, first }: { item: MenuItem; first: boolean }) {
+  return (
+    <button
+      type="button"
+      role="menuitem"
+      // A menu moves focus to its first item when it opens.
+      // oxlint-disable-next-line jsx-a11y/no-autofocus
+      autoFocus={first}
+      disabled={item.disabled}
+      {...stylex.props(
+        styles.menuItem,
+        item.danger === true && styles.danger,
+        item.separated === true && styles.separated,
+      )}
+      onClick={item.onSelect}
+    >
+      {item.label}
+    </button>
+  );
+}
+
+const COARSE = '@media (pointer: coarse)';
+
+export const styles = stylex.create({
+  field: {
+    display: 'flex',
+    flexDirection: 'column',
+    gap: '0.25rem',
+    color: '#5f6368',
+    fontSize: '13px',
+  },
+  control: {
+    boxSizing: 'border-box',
+    width: '100%',
+    minWidth: 0,
+    height: { default: '2rem', [COARSE]: '2.5rem' },
+    padding: '0 0.5rem',
+    borderWidth: '1px',
+    borderStyle: 'solid',
+    borderColor: '#dadce0',
+    borderRadius: '4px',
+    // Below 16px, iOS zooms the page in when a field takes focus.
+    font: 'inherit',
+    fontSize: { default: '14px', [COARSE]: '16px' },
+    color: '#1f1f1f',
+    backgroundColor: '#fff',
+    outline: { default: null, ':focus': '2px solid #1a73e8' },
+    outlineOffset: { default: null, ':focus': '-1px' },
+  },
+  textarea: {
+    height: '4rem',
+    padding: '0.4rem 0.5rem',
+    resize: 'vertical',
+    lineHeight: 1.4,
+  },
+  alignEnd: { textAlign: 'right' },
+  italic: { fontStyle: 'italic' },
+  iconButton: {
+    flexShrink: 0,
+    display: 'grid',
+    placeItems: 'center',
+    width: { default: '2rem', [COARSE]: '2.75rem' },
+    height: { default: '2rem', [COARSE]: '2.75rem' },
+    padding: 0,
+    borderWidth: 0,
+    borderRadius: '4px',
+    color: '#5f6368',
+    backgroundColor: { default: 'transparent', ':hover': '#f1f3f4' },
+    cursor: { default: 'pointer', ':disabled': 'default' },
+    opacity: { default: 1, ':disabled': 0.3 },
+  },
+  popover: {
+    position: 'absolute',
+    inset: 'auto',
+    margin: 0,
+    boxSizing: 'border-box',
+    padding: '0.4rem 0',
+    borderWidth: '1px',
+    borderStyle: 'solid',
+    borderColor: '#dadce0',
+    borderRadius: '8px',
+    font: '13px/1.35 system-ui, -apple-system, "Segoe UI", sans-serif',
+    color: '#1f1f1f',
+    backgroundColor: '#fff',
+    boxShadow: '0 6px 24px rgba(0, 0, 0, 0.18)',
+  },
+  menuItem: {
+    display: 'flex',
+    alignItems: 'center',
+    width: '100%',
+    minHeight: { default: '2rem', [COARSE]: '2.75rem' },
+    padding: '0 0.75rem',
+    borderWidth: 0,
+    font: 'inherit',
+    textAlign: 'left',
+    color: { default: 'inherit', ':disabled': '#bdc1c6' },
+    backgroundColor: {
+      default: 'transparent',
+      ':hover': '#e8f0fe',
+      ':focus-visible': '#e8f0fe',
+      ':disabled': 'transparent',
+    },
+    outline: 'none',
+    cursor: { default: 'pointer', ':disabled': 'default' },
+  },
+  danger: { color: '#c5221f' },
+  separated: { borderTopWidth: '1px', borderTopStyle: 'solid', borderTopColor: '#e1e3e1' },
+});

@@ -25,6 +25,7 @@
     // Size limits push related code apart; co-location wins here.
     "max-lines": "off",
     "max-lines-per-function": "off",
+    "import/max-dependencies": "off",
     // getElementById is the faster lookup for an id.
     "unicorn/prefer-query-selector": "off",
     // TypeScript's noImplicitReturns covers this and understands exhaustive switches.

@@ -3,7 +3,15 @@ import { describe, test } from 'node:test';
 
 import { EMPTY_STATE, apply, milesToMeters, type TrainingState } from '@michaelsmithxyz/training-model';
 
-import { dayEditActions, typeChoices, yearWeeks, type DayEdit, type DayView } from './view.ts';
+import {
+  dayEditActions,
+  sessionEditActions,
+  typeChoices,
+  weekSessionNotes,
+  yearWeeks,
+  type DayEdit,
+  type DayView,
+} from './view.ts';
 
 // 2026-W10 runs from Monday 2026-03-02 to Sunday 2026-03-08.
 const BASE = apply(EMPTY_STATE, {
@@ -69,7 +77,7 @@ function editDay(state: TrainingState, date: string, edit: DayEdit) {
 }
 
 describe('yearWeeks', () => {
-  test('shows each day’s first session with effective values and sums every run session', () => {
+  test('shows each day’s first session, totals the day’s runs, and sums every run session in the week', () => {
     const week = week10(BASE);
     const [monday, tuesday, wednesday, , , saturday] = week.days;
 
@@ -78,13 +86,25 @@ describe('yearWeeks', () => {
     // 6 + 9 (the actual overrides the planned 10) + 4; the strength session and skipped long run add nothing.
     assert.equal(week.totalMiles, 19);
     assert.deepEqual([monday.typeId, monday.miles, monday.description], ['easy', 6, '']);
+    // Tuesday shows its first session's type and description but the total of its two runs.
     assert.deepEqual(
-      [tuesday.session?.id, tuesday.typeId, tuesday.miles, tuesday.description],
-      ['tue-first', 'threshold', 9, '4x2400 w/ 90″'],
+      tuesday.sessions.map(({ session }) => session.id),
+      ['tue-first', 'tue-second', 'tue-pt'],
     );
+    assert.deepEqual(
+      [tuesday.typeId, tuesday.miles, tuesday.runCount, tuesday.description],
+      ['threshold', 13, 2, '4x2400 w/ 90″'],
+    );
+    assert.deepEqual(tuesday.deviations, [{ plannedMiles: 10, actualMiles: 9 }]);
+    assert.equal(tuesday.hasNotes, true);
     assert.equal(tuesday.nextPosition, 3);
-    assert.deepEqual([wednesday.session, wednesday.miles, wednesday.description], [null, null, 'Travel']);
-    assert.deepEqual([saturday.typeId, saturday.miles], ['long', 0]);
+    assert.deepEqual([wednesday.sessions, wednesday.miles, wednesday.description], [[], null, 'Travel']);
+    assert.equal(wednesday.hasNotes, false);
+    // A skipped day shows the distance it skipped, which the week total leaves out.
+    assert.deepEqual(
+      [saturday.typeId, saturday.skipped, saturday.allRunsSkipped, saturday.miles],
+      ['long', true, true, 12],
+    );
     assert.equal(yearWeeks(BASE, 2026, [])[10]?.notes, 'Taper');
   });
 
@@ -96,6 +116,24 @@ describe('yearWeeks', () => {
     assert.notEqual(after[9], before[9]);
     assert.equal(after[9]?.totalMiles, 20);
     assert.ok(after.every((week, i) => i === 9 || week === before[i]));
+  });
+});
+
+describe('weekSessionNotes', () => {
+  test('lists the notes of each session that has some, labeled by weekday and workout', () => {
+    const state = apply(BASE, {
+      name: 'patchSession',
+      version: 1,
+      args: { id: 'tue-first', notes: '9:02, 9:00' },
+    }).state;
+
+    assert.deepEqual(
+      weekSessionNotes(week10(state), choices).map(({ label, notes }) => [label, notes]),
+      [
+        ['Tue · THRESHOLD', '9:02, 9:00'],
+        ['Tue · Strength', 'Calf raises'],
+      ],
+    );
   });
 });
 
@@ -119,7 +157,7 @@ describe('dayEditActions', () => {
       ['createSession', 'setNote'],
     );
     assert.deepEqual([wednesday.typeId, wednesday.description, wednesday.dayNote], ['threshold', 'Travel', '']);
-    assert.equal(wednesday.planned?.typeId, 'threshold');
+    assert.equal(wednesday.sessions[0]?.planned?.typeId, 'threshold');
   });
 
   test('a distance on an empty day creates an easy run, and a blank type or distance does nothing', () => {
@@ -137,13 +175,24 @@ describe('dayEditActions', () => {
     assert.equal(state.notes.get('day/2026-03-04')?.body, 'Weather');
   });
 
-  test('edits patch the actual detail when the session has one, else the planned detail', () => {
-    const tuesday = editDay(BASE, '2026-03-03', { field: 'miles', value: 8 }).state;
-    const monday = editDay(BASE, '2026-03-02', { field: 'typeId', value: 'long' }).state;
+  test('edits change the actual where it sets the field, else the plan', () => {
+    const miles = editDay(BASE, '2026-03-03', { field: 'miles', value: 8 }).state;
+    const description = editDay(BASE, '2026-03-03', { field: 'description', value: '3x3200' }).state;
+    const [tuesday] = dayOf(miles, '2026-03-03').sessions;
+    const [described] = dayOf(description, '2026-03-03').sessions;
 
-    assert.equal(dayOf(tuesday, '2026-03-03').actual?.distanceM, milesToMeters(8));
-    assert.equal(dayOf(tuesday, '2026-03-03').planned?.distanceM, milesToMeters(10));
-    assert.equal(dayOf(monday, '2026-03-02').planned?.typeId, 'long');
+    assert.deepEqual([tuesday?.actual?.distanceM, tuesday?.planned?.distanceM], [milesToMeters(8), milesToMeters(10)]);
+    assert.deepEqual([described?.planned?.description, described?.actual?.description], ['3x3200', null]);
+  });
+
+  test('a session other than the first takes edits of its own', () => {
+    const second = dayOf(BASE, '2026-03-03').sessions[1];
+    assert.ok(second, 'Expected Tuesday to have a second session');
+    const actions = sessionEditActions(second, { field: 'miles', value: 5 }, choices);
+    const state = actions.reduce((current, action) => apply(current, action).state, BASE);
+    const tuesday = dayOf(state, '2026-03-03');
+
+    assert.deepEqual([tuesday.miles, tuesday.typeId, week10(state).totalMiles], [14, 'threshold', 20]);
   });
 
   test('clearing everything a session shows deletes it unless it has more to keep', () => {
@@ -157,7 +206,7 @@ describe('dayEditActions', () => {
     );
 
     assert.deepEqual(cleared.actions, [{ name: 'deleteSession', version: 1, args: { id: 'mon-easy' } }]);
-    assert.equal(dayOf(cleared.state, '2026-03-02').session, null);
+    assert.deepEqual(dayOf(cleared.state, '2026-03-02').sessions, []);
     assert.equal(reverted.actions[0]?.name, 'patchDetail');
     assert.equal(withNotes.actions[0]?.name, 'patchDetail');
     assert.equal(dayOf(withNotes.state, '2026-03-02').miles, null);
