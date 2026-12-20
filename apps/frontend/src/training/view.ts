@@ -100,6 +100,28 @@ export function yearWeeks(state: TrainingState, year: number, previous: readonly
   });
 }
 
+/**
+ * Derives `count` consecutive weeks starting with the one whose Monday is `monday` (YYYY-MM-DD). A week
+ * whose view is unchanged from the week with the same key in `previous` is returned as that same object.
+ */
+export function weekRange(
+  state: TrainingState,
+  monday: string,
+  count: number,
+  previous: ReadonlyMap<IsoWeekKey, WeekView>,
+): WeekView[] {
+  const byDate = sessionsByDate(state.sessions.values());
+  const firstMs = Date.parse(`${monday}T00:00:00Z`);
+  return Array.from({ length: count }, (_, i) => {
+    const mondayMs = firstMs + i * 7 * DAY_MS;
+    const week = isoWeekOf(new Date(mondayMs));
+    const key = isoWeekKey(week);
+    const next = weekView(state, byDate, week.week, key, mondayMs);
+    const old = previous.get(key);
+    return old && sameWeek(old, next) ? old : next;
+  });
+}
+
 /** Derives the view of one day, for panels that show a single day outside the week rows. */
 export function dayViewOn(state: TrainingState, date: string): DayView {
   const sessions = [...state.sessions.values()].filter((session) => session.date === date);

@@ -10,18 +10,29 @@ import {
   type TrainingState,
 } from '@michaelsmithxyz/training-model';
 import * as stylex from '@stylexjs/stylex';
-import { useMemo, useState } from 'react';
+import { useLayoutEffect, useMemo, useRef, useState } from 'react';
 
-import { Icon, IconButton, TextField, anchorTo, icons, styles as controls, type Anchor } from './controls.tsx';
+import {
+  Icon,
+  IconButton,
+  TextField,
+  anchorTo,
+  icons,
+  styles as controls,
+  useIsPhone,
+  type Anchor,
+} from './controls.tsx';
 import { SessionMenu } from './SessionMenu.tsx';
 import { TypePicker } from './TypePicker.tsx';
 import {
   SPORT_NAMES,
   dayEditActions,
   dayViewOn,
+  isVisibleType,
   longDate,
   roundMiles,
   sessionLabel,
+  typeColor,
   type SessionView,
   type TypeChoices,
 } from './view.ts';
@@ -56,6 +67,7 @@ export function DayInspector({
   const selected = day.sessions.find(({ session }) => session.id === sessionId) ?? day.sessions[0] ?? null;
   const [menuAnchor, setMenuAnchor] = useState<Anchor | null>(null);
   const runMiles = day.allRunsSkipped ? 0 : (day.miles ?? 0);
+  const phone = useIsPhone();
 
   return (
     <>
@@ -67,9 +79,15 @@ export function DayInspector({
             {day.sessions.length > 1 && ` · ${day.sessions.length} sessions · ${formatDistance(runMiles)}`}
           </div>
         </div>
-        <IconButton label="Close inspector" onClick={onClose}>
-          <Icon>{icons.close}</Icon>
-        </IconButton>
+        {phone ? (
+          <button type="button" {...stylex.props(styles.done)} onClick={onClose}>
+            Done
+          </button>
+        ) : (
+          <IconButton label="Close inspector" onClick={onClose}>
+            <Icon>{icons.close}</Icon>
+          </IconButton>
+        )}
       </div>
       <div {...stylex.props(styles.body)}>
         {day.sessions.length > 1 && (
@@ -296,6 +314,9 @@ interface TypeFieldProps {
 }
 
 function TypeField({ typeId, choices, onChange }: TypeFieldProps) {
+  if (useIsPhone()) {
+    return <TypeChips typeId={typeId} choices={choices} onChange={onChange} />;
+  }
   return (
     <div {...stylex.props(controls.field, styles.grow)}>
       <span aria-hidden="true">Workout</span>
@@ -311,8 +332,61 @@ function TypeField({ typeId, choices, onChange }: TypeFieldProps) {
   );
 }
 
+/**
+ * The workout types as two rows of colored buttons that scroll sideways, which a phone shows in place of a
+ * dropdown. Opens scrolled to the selected type.
+ */
+function TypeChips({ typeId, choices, onChange }: TypeFieldProps) {
+  const selected = isVisibleType(choices, typeId) ? typeId : null;
+  const scroller = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => {
+    const container = scroller.current;
+    const chip = container?.querySelector<HTMLElement>('[aria-pressed="true"]');
+    if (container && chip) {
+      container.scrollLeft = chip.offsetLeft - (container.clientWidth - chip.offsetWidth) / 2;
+    }
+  }, []);
+  const blankName = (choices.blankId === null ? undefined : choices.byId.get(choices.blankId)?.name) ?? 'None';
+  const chips = [
+    { id: null, name: blankName, color: null },
+    ...choices.options.map((type) => ({ id: type.id, name: type.name, color: typeColor(type) })),
+  ];
+  return (
+    // A fieldset would bring its own legend layout into the chip row.
+    // oxlint-disable-next-line jsx-a11y/prefer-tag-over-role
+    <div role="group" aria-labelledby="day-inspector-workout" {...stylex.props(controls.field, styles.chipField)}>
+      <span id="day-inspector-workout">Workout</span>
+      <div ref={scroller} {...stylex.props(styles.chips)}>
+        {chips.map((chip) => (
+          <button
+            key={chip.id ?? ''}
+            type="button"
+            aria-pressed={chip.id === selected}
+            {...stylex.props(
+              styles.chip,
+              chip.color !== null && dynamic.chip(chip.color),
+              chip.id === selected && styles.selectedChip,
+            )}
+            onClick={() => {
+              if (chip.id !== selected) {
+                onChange(chip.id ?? choices.blankId);
+              }
+            }}
+          >
+            {chip.name}
+          </button>
+        ))}
+      </div>
+    </div>
+  );
+}
+
 const styles = stylex.create({
   header: {
+    position: 'sticky',
+    top: 0,
+    zIndex: 1,
+    backgroundColor: '#fff',
     display: 'flex',
     alignItems: 'center',
     justifyContent: 'space-between',
@@ -323,6 +397,46 @@ const styles = stylex.create({
     borderBottomColor: '#e1e3e1',
   },
   title: { margin: 0, fontSize: '16px', fontWeight: 600 },
+  done: {
+    minHeight: '2.75rem',
+    padding: '0 1rem',
+    borderWidth: 0,
+    borderRadius: '999px',
+    font: 'inherit',
+    fontWeight: 600,
+    color: '#fff',
+    backgroundColor: '#1a73e8',
+  },
+  chipField: { gridColumn: '1 / -1' },
+  chips: {
+    // Makes the chips' offsetLeft relative to this box.
+    position: 'relative',
+    display: 'grid',
+    gridTemplateRows: 'repeat(2, auto)',
+    gridAutoFlow: 'column',
+    gridAutoColumns: 'max-content',
+    gap: '0.4rem',
+    overflowX: 'auto',
+    scrollbarWidth: 'none',
+    // Lets the chips scroll to the sheet's edges rather than stopping at its padding.
+    marginInline: '-1rem',
+    paddingInline: '1rem',
+    scrollPaddingInline: '1rem',
+  },
+  chip: {
+    minHeight: '2.5rem',
+    padding: '0 0.7rem',
+    borderWidth: '1px',
+    borderStyle: 'solid',
+    borderColor: 'rgba(0, 0, 0, 0.12)',
+    borderRadius: '6px',
+    font: 'inherit',
+    fontSize: '13px',
+    fontWeight: 600,
+    color: '#1f1f1f',
+    backgroundColor: '#f1f3f4',
+  },
+  selectedChip: { outline: '2px solid #1f1f1f', outlineOffset: '-1px' },
   subtitle: { marginTop: '0.15rem', fontSize: '13px', color: '#5f6368' },
   body: {
     display: 'flex',
@@ -380,6 +494,10 @@ const styles = stylex.create({
     borderTopStyle: 'solid',
     borderTopColor: '#e1e3e1',
   },
+});
+
+const dynamic = stylex.create({
+  chip: (color: string) => ({ backgroundColor: color }),
 });
 
 const TYPE_BUTTON = [controls.control, styles.typeButton];

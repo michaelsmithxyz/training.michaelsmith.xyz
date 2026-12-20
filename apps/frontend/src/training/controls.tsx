@@ -5,6 +5,7 @@ import {
   useLayoutEffect,
   useRef,
   useState,
+  useSyncExternalStore,
   type ChangeEvent,
   type KeyboardEvent,
   type ReactNode,
@@ -14,7 +15,8 @@ import {
 /**
  * Keeps typed text local until the field loses focus, then commits it if it changed, so an edit
  * becomes one action rather than one per keystroke. Enter and Escape both finish the edit by leaving
- * the field; in a multi-line field, Shift+Enter or Option+Enter inserts a line break.
+ * the field; in a multi-line field, Shift+Enter or Option+Enter inserts a line break, as Enter alone does
+ * on a touch screen, whose keyboard has no modifiers.
  */
 export function useDraft(value: string, onCommit: (text: string) => void) {
   const [draft, setDraft] = useState<string | null>(null);
@@ -28,8 +30,11 @@ export function useDraft(value: string, onCommit: (text: string) => void) {
       setDraft(null);
     },
     onKeyDown: (e: KeyboardEvent<HTMLInputElement | HTMLTextAreaElement>) => {
-      const finishes =
-        e.key === 'Escape' || (e.key === 'Enter' && !e.shiftKey && !e.altKey && !e.nativeEvent.isComposing);
+      const lineBreak =
+        e.shiftKey ||
+        e.altKey ||
+        (e.currentTarget instanceof HTMLTextAreaElement && window.matchMedia('(pointer: coarse)').matches);
+      const finishes = e.key === 'Escape' || (e.key === 'Enter' && !lineBreak && !e.nativeEvent.isComposing);
       if (finishes) {
         e.preventDefault();
         e.currentTarget.blur();
@@ -149,6 +154,58 @@ export function Icon({ children }: { children: ReactNode }) {
   );
 }
 
+const PHONE_QUERY = '(max-width: 700px)';
+
+function subscribePhone(onChange: () => void) {
+  const query = window.matchMedia(PHONE_QUERY);
+  query.addEventListener('change', onChange);
+  return () => query.removeEventListener('change', onChange);
+}
+
+/** Whether the window is phone-sized, where the app shows its phone layout and popovers open as bottom sheets. */
+export function useIsPhone(): boolean {
+  return useSyncExternalStore(subscribePhone, () => window.matchMedia(PHONE_QUERY).matches);
+}
+
+/**
+ * Keeps `--keyboard-inset` (the height the on-screen keyboard covers) and `--viewport-height` on the root
+ * element in step with the visual viewport, so sheets fixed to the bottom of the window can sit above the
+ * keyboard. When the keyboard opens, scrolls the focused field inside a sheet into view.
+ */
+export function trackVisualViewport() {
+  const viewport = window.visualViewport;
+  if (!viewport) {
+    return;
+  }
+  const root = document.documentElement;
+  let lastInset = -1;
+  let lastHeight = -1;
+  // Changing a variable on the root restyles the whole page, so each one is written only when it changes.
+  const update = () => {
+    // iOS covers the page with its keyboard without resizing the layout viewport that fixed elements are
+    // positioned in, so the inset is how far the visible area's bottom sits above the layout viewport's.
+    const inset = Math.max(0, Math.round(window.innerHeight - viewport.height - viewport.offsetTop));
+    const height = Math.round(viewport.height);
+    if (height !== lastHeight) {
+      lastHeight = height;
+      root.style.setProperty('--viewport-height', `${height}px`);
+    }
+    if (inset === lastInset) {
+      return;
+    }
+    const opened = inset > lastInset;
+    lastInset = inset;
+    root.style.setProperty('--keyboard-inset', `${inset}px`);
+    const focused = document.activeElement;
+    if (opened && inset > 0 && focused instanceof HTMLElement && focused.closest('[data-sheet]')) {
+      focused.scrollIntoView({ block: 'nearest' });
+    }
+  };
+  viewport.addEventListener('resize', update);
+  viewport.addEventListener('scroll', update);
+  update();
+}
+
 /** The span of page, in document coordinates, that a popover opens next to. */
 export interface Anchor {
   readonly left: number;
@@ -191,12 +248,13 @@ interface AnchoredPopoverProps {
 
 /**
  * Shows its children in a popover below `anchor`, or above it when there is no room below, kept inside
- * the viewport. When it opens, it focuses the child marked `data-initial-focus`, else its first
+ * the viewport; on a phone, in a sheet along the bottom of the window above the keyboard. When it opens, it focuses the child marked `data-initial-focus`, else its first
  * control; in a dialog, Tab cycles through its controls. Escape and a press outside it call `onClose`,
  * after blurring the focused field inside it so a pending draft commits.
  */
 export function AnchoredPopover({ anchor, width, label, kind, owner, onClose, children }: AnchoredPopoverProps) {
   const ref = useRef<HTMLDivElement>(null);
+  const phone = useIsPhone();
   const dismiss = useEffectEvent(() => {
     const focused = document.activeElement;
     if (focused instanceof HTMLElement && ref.current?.contains(focused) === true) {
@@ -211,6 +269,9 @@ export function AnchoredPopover({ anchor, width, label, kind, owner, onClose, ch
       return;
     }
     popover.showPopover();
+    if (phone) {
+      return;
+    }
     popover.style.width = `${width}px`;
     const viewTop = window.scrollY + MARGIN;
     const viewBottom = window.scrollY + window.innerHeight - MARGIN;
@@ -226,7 +287,7 @@ export function AnchoredPopover({ anchor, width, label, kind, owner, onClose, ch
     );
     popover.style.top = `${top}px`;
     popover.style.left = `${left}px`;
-  }, [anchor, width]);
+  }, [anchor, width, phone]);
 
   // A control can't take focus while its popover is hidden, so focus moves in only once it shows.
   useLayoutEffect(() => {
@@ -252,13 +313,24 @@ export function AnchoredPopover({ anchor, width, label, kind, owner, onClose, ch
         dismiss();
       }
     };
+    // On a phone the popover is a dimmed overlay around the sheet, so a press outside the sheet lands on
+    // the popover itself. It closes on the click rather than the press, so that the click can't land on
+    // whatever the closed sheet uncovers.
+    const popover = ref.current;
+    const onClick = (e: MouseEvent) => {
+      if (phone && e.target === popover) {
+        dismiss();
+      }
+    };
+    popover?.addEventListener('click', onClick);
     document.addEventListener('pointerdown', onPointerDown, true);
     document.addEventListener('keydown', onKeyDown);
     return () => {
+      popover?.removeEventListener('click', onClick);
       document.removeEventListener('pointerdown', onPointerDown, true);
       document.removeEventListener('keydown', onKeyDown);
     };
-  }, [owner]);
+  }, [owner, phone]);
 
   return (
     // The role is always menu, listbox, or dialog, all interactive, but comes from a prop the rule can't follow.
@@ -268,7 +340,8 @@ export function AnchoredPopover({ anchor, width, label, kind, owner, onClose, ch
       popover="manual"
       role={kind}
       aria-label={label}
-      {...stylex.props(styles.popover)}
+      data-sheet={phone ? '' : undefined}
+      {...stylex.props(styles.popover, phone && styles.overlay)}
       onKeyDown={(e) => {
         if (kind === 'dialog' && e.key === 'Tab') {
           const controls = focusables(e.currentTarget);
@@ -291,7 +364,7 @@ export function AnchoredPopover({ anchor, width, label, kind, owner, onClose, ch
         buttons.at((index + step) % buttons.length)?.focus();
       }}
     >
-      {children}
+      {phone ? <div {...stylex.props(styles.sheet)}>{children}</div> : children}
     </div>
   );
 }
@@ -388,6 +461,33 @@ export const styles = stylex.create({
     color: '#1f1f1f',
     backgroundColor: '#fff',
     boxShadow: '0 6px 24px rgba(0, 0, 0, 0.18)',
+  },
+  overlay: {
+    position: 'fixed',
+    inset: 0,
+    display: 'flex',
+    flexDirection: 'column',
+    justifyContent: 'flex-end',
+    width: '100%',
+    maxWidth: 'none',
+    height: '100%',
+    maxHeight: 'none',
+    padding: 0,
+    paddingBottom: 'var(--keyboard-inset, 0px)',
+    borderWidth: 0,
+    borderRadius: 0,
+    fontSize: '16px',
+    backgroundColor: 'rgba(0, 0, 0, 0.32)',
+    boxShadow: 'none',
+  },
+  sheet: {
+    maxHeight: 'calc(var(--viewport-height, 100dvh) - 3rem)',
+    overflowY: 'auto',
+    overscrollBehavior: 'contain',
+    padding: '0.4rem 0 max(0.6rem, env(safe-area-inset-bottom))',
+    borderRadius: '14px 14px 0 0',
+    backgroundColor: '#fff',
+    boxShadow: '0 -6px 24px rgba(0, 0, 0, 0.18)',
   },
   menuItem: {
     display: 'flex',

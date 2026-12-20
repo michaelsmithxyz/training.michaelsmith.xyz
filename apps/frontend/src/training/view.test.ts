@@ -7,6 +7,7 @@ import {
   dayEditActions,
   sessionEditActions,
   typeChoices,
+  weekRange,
   weekSessionNotes,
   yearWeeks,
   type DayEdit,
@@ -116,6 +117,30 @@ describe('yearWeeks', () => {
     assert.notEqual(after[9], before[9]);
     assert.equal(after[9]?.totalMiles, 20);
     assert.ok(after.every((week, i) => i === 9 || week === before[i]));
+  });
+});
+
+describe('weekRange', () => {
+  test('numbers weeks across a year boundary and keeps unchanged weeks as the same objects', () => {
+    // 2026 has 53 ISO weeks, so the week after 2026-W52 is 2026-W53, then 2027-W01.
+    const before = weekRange(BASE, '2026-12-21', 3, new Map());
+    assert.deepEqual(
+      before.map((week) => [week.key, week.number, week.monday]),
+      [
+        ['2026-W52', 52, '2026-12-21'],
+        ['2026-W53', 53, '2026-12-28'],
+        ['2027-W01', 1, '2027-01-04'],
+      ],
+    );
+
+    // Each week is the same view yearWeeks gives, and an edit replaces only the week it changes.
+    const tenth = weekRange(BASE, '2026-03-02', 2, new Map());
+    assert.deepEqual(tenth[0], week10(BASE));
+    const { state } = editDay(BASE, '2026-03-02', { field: 'miles', value: 7 });
+    const after = weekRange(state, '2026-03-02', 2, new Map(tenth.map((week) => [week.key, week])));
+    assert.notEqual(after[0], tenth[0]);
+    assert.equal(after[0]?.totalMiles, 20);
+    assert.equal(after[1], tenth[1]);
   });
 });
 

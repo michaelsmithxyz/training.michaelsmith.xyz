@@ -23,7 +23,7 @@ import {
 } from 'react';
 
 import { CommandPalette, type PaletteCommand } from './CommandPalette.tsx';
-import { Icon, anchorAt, anchorTo, icons, useDraft, type Anchor } from './controls.tsx';
+import { Icon, anchorAt, anchorTo, icons, useDraft, useIsPhone, type Anchor } from './controls.tsx';
 import { DayInspector } from './DayInspector.tsx';
 import { NotesPopover } from './NotesPopover.tsx';
 import { SessionMenu } from './SessionMenu.tsx';
@@ -45,6 +45,7 @@ import {
   type TypeChoices,
   type WeekView,
 } from './view.ts';
+import { WeekList } from './WeekList.tsx';
 import { WorkoutTypesPanel } from './WorkoutTypesPanel.tsx';
 
 const DAY_NAMES = ['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday', 'Sunday'] as const;
@@ -71,13 +72,16 @@ interface CellHandlers {
   openInspector: (date: string, sessionId: string | null) => void;
   openNotes: (date: string, anchor: Anchor) => void;
   openMenu: (date: string, anchor: Anchor) => void;
+  /** Opens the day's first session in the inspector. */
+  openDay: (date: string) => void;
 }
 
 /**
  * Editable weekly training calendar laid out like the training-log spreadsheet: a tab per ISO
  * year, then one three-row block per ISO week of the selected year with a notes column. Each day
  * shows its first session. A side panel shows the focused day in full or edits the workout types,
- * and ⌘K opens a palette to go to a day or run a command. Opens on the current ISO year.
+ * and ⌘K opens a palette to go to a day or run a command. Opens on the current ISO year. On a phone it
+ * opens on a list of weeks instead, with the grid a tab away, and the side panel opens as a bottom sheet.
  */
 export function TrainingCalendar({ state, dispatch }: TrainingCalendarProps) {
   const [today] = useState(localToday);
@@ -90,12 +94,22 @@ export function TrainingCalendar({ state, dispatch }: TrainingCalendarProps) {
   const [notes, setNotes] = useState<{ date: string; anchor: Anchor } | null>(null);
   const [menu, setMenu] = useState<{ date: string; anchor: Anchor } | null>(null);
   const [palette, setPalette] = useState(false);
+  const phone = useIsPhone();
+  const [phoneView, setPhoneView] = useState<'week' | 'calendar'>('week');
+  const showList = phone && phoneView === 'week';
+  // A day for the week list to scroll to, set by jumping to a day while it shows.
+  const [listReveal, setListReveal] = useState<{ date: string } | null>(null);
   // A day to scroll to and focus once a jump's year tab has rendered.
   const pendingScroll = useRef<string | null>(null);
 
   // Derived from the previous render's weeks so that unchanged weeks keep their objects.
-  let [derived, setDerived] = useState(() => ({ state, year, weeks: yearWeeks(state, year, []) }));
-  if (derived.state !== state || derived.year !== year) {
+  // While the phone's week list shows, the grid's weeks wait until the grid is shown again.
+  let [derived, setDerived] = useState(() => ({
+    state: showList ? null : state,
+    year,
+    weeks: showList ? [] : yearWeeks(state, year, []),
+  }));
+  if (!showList && (derived.state !== state || derived.year !== year)) {
     derived = { state, year, weeks: yearWeeks(state, year, derived.weeks) };
     setDerived(derived);
   }
@@ -123,6 +137,10 @@ export function TrainingCalendar({ state, dispatch }: TrainingCalendarProps) {
         setFocus((current) => (current.date === date ? current : { date, sessionId: null }));
         setMenu({ date, anchor });
       },
+      openDay: (date) => {
+        setFocus({ date, sessionId: null });
+        setPanel('day');
+      },
     }),
     [],
   );
@@ -149,6 +167,11 @@ export function TrainingCalendar({ state, dispatch }: TrainingCalendarProps) {
   });
 
   const jump = (date: string) => {
+    if (showList) {
+      setListReveal({ date });
+      cells.openDay(date);
+      return;
+    }
     pendingScroll.current = date;
     setYear(isoWeekOf(new Date(`${date}T00:00:00Z`)).year);
     setFocus({ date, sessionId: null });
@@ -157,88 +180,113 @@ export function TrainingCalendar({ state, dispatch }: TrainingCalendarProps) {
   const currentMonday = derived.weeks.find((week) => week.days.some((day) => day.date === today))?.monday ?? null;
 
   return (
-    <div {...stylex.props(styles.root)}>
-      <div {...stylex.props(styles.toolbar)}>
-        <div {...stylex.props(styles.tabs)} role="tablist" aria-label="Year">
-          {years.map((tabYear) => (
-            <button
-              key={tabYear}
-              type="button"
-              role="tab"
-              id={`training-year-tab-${tabYear}`}
-              aria-selected={tabYear === year}
-              aria-controls="training-year-panel"
-              {...stylex.props(styles.tab, tabYear === year && styles.selectedTab)}
-              onClick={() => setYear(tabYear)}
-            >
-              {tabYear}
-            </button>
-          ))}
-        </div>
-        <button
-          type="button"
-          aria-label="Go to a day or run a command"
-          title="Go to a day or run a command (⌘K)"
-          {...stylex.props(styles.toolButton)}
-          onClick={() => setPalette(true)}
-        >
-          <Icon>{icons.search}</Icon>
-          <kbd {...stylex.props(styles.kbd)}>⌘K</kbd>
-        </button>
-        <button
-          type="button"
-          aria-label="Day inspector"
-          title="Day inspector (⌥↵)"
-          aria-pressed={panel === 'day'}
-          {...stylex.props(styles.toolButton, panel === 'day' && styles.selectedTab)}
-          onClick={() => (panel === 'day' ? setPanel(null) : cells.openInspector(focus.date, focus.sessionId))}
-        >
-          <Icon>{icons.inspector}</Icon>
-        </button>
-        <button
-          type="button"
-          aria-label="Workout types"
-          title="Workout types"
-          aria-pressed={panel === 'types'}
-          {...stylex.props(styles.toolButton, panel === 'types' && styles.selectedTab)}
-          onClick={() => setPanel(panel === 'types' ? null : 'types')}
-        >
-          <Icon>{icons.settings}</Icon>
-        </button>
-      </div>
-      <div {...stylex.props(styles.body)}>
-        <div
-          {...stylex.props(styles.panel)}
-          role="tabpanel"
-          id="training-year-panel"
-          aria-labelledby={`training-year-tab-${year}`}
-        >
-          <div {...stylex.props(styles.calendarHeader)}>
-            <div {...stylex.props(styles.headerCell)} />
-            {DAY_NAMES.map((name) => (
-              <div key={name} {...stylex.props(styles.headerCell)}>
-                {name}
-              </div>
+    <div {...stylex.props(styles.root, phone && styles.phoneRoot)}>
+      {!showList && (
+        <div {...stylex.props(styles.toolbar)}>
+          <div {...stylex.props(styles.tabs)} role="tablist" aria-label="Year">
+            {years.map((tabYear) => (
+              <button
+                key={tabYear}
+                type="button"
+                role="tab"
+                id={`training-year-tab-${tabYear}`}
+                ref={tabYear === year ? revealTab : undefined}
+                aria-selected={tabYear === year}
+                aria-controls="training-year-panel"
+                {...stylex.props(styles.tab, tabYear === year && styles.selectedTab)}
+                onClick={() => setYear(tabYear)}
+              >
+                {tabYear}
+              </button>
             ))}
-            <div {...stylex.props(styles.headerCell)}>Notes</div>
           </div>
-          {derived.weeks.map((week) => (
-            <WeekBlock
-              key={week.key}
-              week={week}
-              choices={choices}
-              send={send}
-              cells={cells}
-              isCurrent={week.monday === currentMonday}
-              highlightDate={
-                highlightDate !== null && week.days.some((day) => day.date === highlightDate) ? highlightDate : null
-              }
-            />
-          ))}
+          <button
+            type="button"
+            aria-label="Go to a day or run a command"
+            title="Go to a day or run a command (⌘K)"
+            {...stylex.props(styles.toolButton)}
+            onClick={() => setPalette(true)}
+          >
+            <Icon>{icons.search}</Icon>
+            <kbd {...stylex.props(styles.kbd)}>⌘K</kbd>
+          </button>
+          <button
+            type="button"
+            aria-label="Day inspector"
+            title="Day inspector (⌥↵)"
+            aria-pressed={panel === 'day'}
+            {...stylex.props(styles.toolButton, panel === 'day' && styles.selectedTab)}
+            onClick={() => (panel === 'day' ? setPanel(null) : cells.openInspector(focus.date, focus.sessionId))}
+          >
+            <Icon>{icons.inspector}</Icon>
+          </button>
+          <button
+            type="button"
+            aria-label="Workout types"
+            title="Workout types"
+            aria-pressed={panel === 'types'}
+            {...stylex.props(styles.toolButton, panel === 'types' && styles.selectedTab)}
+            onClick={() => setPanel(panel === 'types' ? null : 'types')}
+          >
+            <Icon>{icons.settings}</Icon>
+          </button>
         </div>
-        {panel && <div {...stylex.props(styles.panelSpace)} />}
+      )}
+      <div {...stylex.props(styles.body, phone && styles.phoneBody)}>
+        {showList ? (
+          <WeekList
+            state={state}
+            choices={choices}
+            today={today}
+            years={years}
+            reveal={listReveal}
+            send={send}
+            onOpenDay={cells.openDay}
+          />
+        ) : (
+          <div
+            {...stylex.props(styles.panel)}
+            role="tabpanel"
+            id="training-year-panel"
+            aria-labelledby={`training-year-tab-${year}`}
+          >
+            <div {...stylex.props(styles.calendarHeader)}>
+              <div {...stylex.props(styles.headerCell)} />
+              {DAY_NAMES.map((name) => (
+                <div key={name} {...stylex.props(styles.headerCell)}>
+                  {name}
+                </div>
+              ))}
+              <div {...stylex.props(styles.headerCell)}>Notes</div>
+            </div>
+            {derived.weeks.map((week) => (
+              <WeekBlock
+                key={week.key}
+                week={week}
+                choices={choices}
+                send={send}
+                cells={cells}
+                phone={phone}
+                isCurrent={week.monday === currentMonday}
+                highlightDate={
+                  highlightDate !== null && week.days.some((day) => day.date === highlightDate) ? highlightDate : null
+                }
+              />
+            ))}
+          </div>
+        )}
+        {panel && !phone && <div {...stylex.props(styles.panelSpace)} />}
+        {panel && phone && (
+          // The sheet's backdrop; pressing it closes the sheet, as Done and Escape do.
+          // oxlint-disable-next-line jsx-a11y/no-static-element-interactions, jsx-a11y/click-events-have-key-events
+          <div {...stylex.props(styles.backdrop)} onClick={() => setPanel(null)} />
+        )}
         {panel && (
-          <aside {...stylex.props(styles.aside)} aria-label={panel === 'day' ? longDate(focus.date) : 'Workout types'}>
+          <aside
+            {...stylex.props(styles.aside)}
+            data-sheet={phone ? '' : undefined}
+            aria-label={panel === 'day' ? longDate(focus.date) : 'Workout types'}
+          >
             {panel === 'day' ? (
               <DayInspector
                 key={focus.date}
@@ -258,6 +306,36 @@ export function TrainingCalendar({ state, dispatch }: TrainingCalendarProps) {
         )}
       </div>
 
+      {phone && (
+        <nav aria-label="Views" {...stylex.props(styles.tabBar)}>
+          <button
+            type="button"
+            aria-pressed={phoneView === 'week'}
+            {...stylex.props(styles.tabBarButton, phoneView === 'week' && styles.tabBarSelected)}
+            onClick={() => setPhoneView('week')}
+          >
+            <TabIcon d="M8 6h12M8 12h12M8 18h12M4 6h.01M4 12h.01M4 18h.01" />
+            Week
+          </button>
+          <button
+            type="button"
+            aria-pressed={phoneView === 'calendar'}
+            {...stylex.props(styles.tabBarButton, phoneView === 'calendar' && styles.tabBarSelected)}
+            onClick={() => {
+              setPhoneView('calendar');
+              pendingScroll.current = today;
+              setYear(currentYear);
+            }}
+          >
+            <TabIcon d="M4 5h16v15H4zM4 10h16M9 5v15M14 5v15" />
+            Calendar
+          </button>
+          <button type="button" {...stylex.props(styles.tabBarButton)} onClick={() => setPalette(true)}>
+            <TabIcon d="M11 18a7 7 0 1 0 0-14 7 7 0 0 0 0 14zM20 20l-4-4" />
+            Go to day
+          </button>
+        </nav>
+      )}
       {notes && (
         <NotesPopover
           day={dayViewOn(state, notes.date)}
@@ -294,6 +372,29 @@ export function TrainingCalendar({ state, dispatch }: TrainingCalendarProps) {
       )}
     </div>
   );
+}
+
+function TabIcon({ d }: { d: string }) {
+  return (
+    <svg
+      width="22"
+      height="22"
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="2"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      aria-hidden="true"
+    >
+      <path d={d} />
+    </svg>
+  );
+}
+
+/** Scrolls the selected year tab into view, since the tabs scroll sideways when they don't fit on a phone. */
+function revealTab(tab: HTMLButtonElement | null) {
+  tab?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
 }
 
 /** Today in the device's time zone, as YYYY-MM-DD. */
@@ -375,12 +476,22 @@ interface WeekBlockProps {
   choices: TypeChoices;
   send: (bodies: readonly ActionBody[]) => void;
   cells: CellHandlers;
+  /** On a phone, every cell opens the day in the inspector rather than editing in place or opening a popover. */
+  phone: boolean;
   isCurrent: boolean;
   /** The day in this week to outline as the one the inspector or a popover shows. */
   highlightDate: string | null;
 }
 
-const WeekBlock = memo(function WeekBlock({ week, choices, send, cells, isCurrent, highlightDate }: WeekBlockProps) {
+const WeekBlock = memo(function WeekBlock({
+  week,
+  choices,
+  send,
+  cells,
+  phone,
+  isCurrent,
+  highlightDate,
+}: WeekBlockProps) {
   const label = `Week ${week.number}`;
   const editDay = (day: DayView, edit: DayEdit) => send(dayEditActions(day, edit, choices, uuidv7));
   const weekNotes = useDraft(week.notes, (body) =>
@@ -403,8 +514,10 @@ const WeekBlock = memo(function WeekBlock({ week, choices, send, cells, isCurren
         cells.openInspector(day.date, null);
       }
     },
-    ...press(day.date),
+    ...(phone ? {} : press(day.date)),
   });
+  const openNotes = (date: string, anchor: Anchor) =>
+    phone ? cells.openInspector(date, null) : cells.openNotes(date, anchor);
 
   return (
     <div
@@ -424,6 +537,7 @@ const WeekBlock = memo(function WeekBlock({ week, choices, send, cells, isCurren
             label={`${label} ${DAY_NAMES[index]} workout`}
             choices={choices}
             dayProps={dayProps(day)}
+            editable={!phone}
             onEdit={(typeId) => editDay(day, { field: 'typeId', value: typeId })}
             onOpenInspector={() => cells.openInspector(day.date, null)}
           />
@@ -442,7 +556,7 @@ const WeekBlock = memo(function WeekBlock({ week, choices, send, cells, isCurren
             aria-haspopup="dialog"
             aria-label={`${note.label} notes: ${note.notes}`}
             {...stylex.props(styles.sessionNote)}
-            onClick={(e) => cells.openNotes(note.date, anchorTo(e.currentTarget))}
+            onClick={(e) => openNotes(note.date, anchorTo(e.currentTarget))}
           >
             <span {...stylex.props(styles.sessionNoteLabel)}>{note.label}:</span> {note.notes}
           </button>
@@ -460,6 +574,7 @@ const WeekBlock = memo(function WeekBlock({ week, choices, send, cells, isCurren
             day={day}
             label={`${label} ${DAY_NAMES[index]} distance`}
             dayProps={dayProps(day)}
+            editable={!phone}
             onCommit={(miles) => editDay(day, { field: 'miles', value: miles })}
             onOpenInspector={() => cells.openInspector(day.date, null)}
           />
@@ -477,7 +592,7 @@ const WeekBlock = memo(function WeekBlock({ week, choices, send, cells, isCurren
             aria-label={`${label} ${DAY_NAMES[index]} note: ${day.description === '' ? 'none' : day.description}${day.hasNotes ? '. Has notes' : ''}`}
             {...stylex.props(styles.cell, styles.dayNote, day.sessions.length === 0 && styles.muted)}
             {...dayProps(day)}
-            onClick={(e) => cells.openNotes(day.date, anchorTo(e.currentTarget))}
+            onClick={(e) => openNotes(day.date, anchorTo(e.currentTarget))}
           >
             <span {...stylex.props(styles.ellipsis)}>{day.description}</span>
             {day.hasNotes && <span {...stylex.props(styles.corner)} />}
@@ -522,7 +637,7 @@ function useLongPress(openMenu: (date: string, anchor: Anchor) => void) {
   });
 }
 
-type DayProps = ReturnType<ReturnType<typeof useLongPress>> & {
+type DayProps = Partial<ReturnType<ReturnType<typeof useLongPress>>> & {
   onFocus: () => void;
   onContextMenu: (e: MouseEvent) => void;
   onKeyDown: (e: KeyboardEvent) => void;
@@ -533,19 +648,23 @@ interface TypeCellProps {
   label: string;
   choices: TypeChoices;
   dayProps: DayProps;
+  /** Whether a run's type is picked in place; otherwise the cell opens the inspector. */
+  editable: boolean;
   onEdit: (typeId: string | null) => void;
   onOpenInspector: () => void;
 }
 
 /**
  * The day's workout type: a picker for a run or an empty day, or the sport's name for another sport,
- * which opens the inspector. A badge counts the day's other sessions.
+ * which opens the inspector. When not `editable`, every day shows its type's name and opens the
+ * inspector. A badge counts the day's other sessions.
  */
-function TypeCell({ day, label, choices, dayProps, onEdit, onOpenInspector }: TypeCellProps) {
+function TypeCell({ day, label, choices, dayProps, editable, onEdit, onOpenInspector }: TypeCellProps) {
   const typeId = isVisibleType(choices, day.typeId) ? day.typeId : null;
   const type = typeId === null ? undefined : choices.byId.get(typeId);
   const others = day.sessions.length - 1;
   const status = [day.skipped ? ', skipped' : '', others > 0 ? `, ${others + 1} sessions` : ''].join('');
+  const name = day.sport === null || day.sport === 'run' ? (type?.name ?? '') : SPORT_NAMES[day.sport];
   return (
     <div
       {...stylex.props(
@@ -558,7 +677,7 @@ function TypeCell({ day, label, choices, dayProps, onEdit, onOpenInspector }: Ty
         day.skipped && styles.skipped,
       )}
     >
-      {day.sport === null || day.sport === 'run' ? (
+      {editable && (day.sport === null || day.sport === 'run') ? (
         <TypePicker
           typeId={day.typeId}
           choices={choices}
@@ -572,12 +691,12 @@ function TypeCell({ day, label, choices, dayProps, onEdit, onOpenInspector }: Ty
         <button
           type="button"
           id={dayCellId(day.date)}
-          aria-label={`${label}: ${SPORT_NAMES[day.sport]}${status}`}
+          aria-label={`${label}: ${name === '' ? 'none' : name}${status}`}
           {...stylex.props(styles.fill, styles.workout)}
           {...dayProps}
           onClick={onOpenInspector}
         >
-          {SPORT_NAMES[day.sport]}
+          {name}
         </button>
       )}
       {others > 0 && (
@@ -599,16 +718,18 @@ interface DistanceCellProps {
   day: DayView;
   label: string;
   dayProps: DayProps;
+  /** Whether a day that can take a distance in place does; otherwise the cell opens the inspector. */
+  editable: boolean;
   onCommit: (miles: number | null) => void;
   onOpenInspector: () => void;
 }
 
 /**
- * The day's distance. A day with one run (or none) edits it in place; a day with several runs shows
+ * The day's distance. When `editable`, a day with one run (or none) edits it in place; a day with several runs shows
  * their total behind a small Σ, and a day led by another sport opens the inspector instead.
  */
-function DistanceCell({ day, label, dayProps, onCommit, onOpenInspector }: DistanceCellProps) {
-  const editable = day.sessions.length === 0 || (day.sport === 'run' && day.runCount === 1);
+function DistanceCell({ day, label, dayProps, editable, onCommit, onOpenInspector }: DistanceCellProps) {
+  const inPlace = editable && (day.sessions.length === 0 || (day.sport === 'run' && day.runCount === 1));
   const deviation = day.deviations
     .map(({ plannedMiles, actualMiles }) =>
       plannedMiles === null
@@ -629,7 +750,7 @@ function DistanceCell({ day, label, dayProps, onCommit, onOpenInspector }: Dista
       title={deviation || undefined}
       {...stylex.props(styles.cell, styles.upperRow, styles.distanceCell, day.allRunsSkipped && styles.skippedDistance)}
     >
-      {editable ? (
+      {inPlace ? (
         <DistanceInput label={`${label}${status}`} miles={day.miles} dayProps={dayProps} onCommit={onCommit} />
       ) : (
         <button
@@ -730,7 +851,7 @@ const styles = stylex.create({
     borderBottomColor: WEEK_LINE_COLOR,
     backgroundColor: '#f8f9fa',
   },
-  tabs: { display: 'flex', flexGrow: 1 },
+  tabs: { display: 'flex', flexGrow: 1, minWidth: 0, overflowX: 'auto', scrollbarWidth: 'none' },
   tab: {
     padding: '0.45rem 1.25rem',
     borderWidth: 0,
@@ -764,6 +885,7 @@ const styles = stylex.create({
     outlineOffset: { default: null, ':focus-visible': '-2px' },
   },
   kbd: {
+    display: { default: null, [NARROW]: 'none' },
     padding: '0 0.25rem',
     borderWidth: '1px',
     borderStyle: 'solid',
@@ -785,26 +907,60 @@ const styles = stylex.create({
   panel: { flexShrink: 0, width: '100cqi', minWidth: 'min-content' },
   // Lets the page scroll the grid's right edge out from under the fixed side panel.
   panelSpace: { flexShrink: 0, width: PANEL_WIDTH, display: { default: null, [NARROW]: 'none' } },
-  // Fixed to the viewport so that scrolling a grid wider than the window can't carry it out of view.
+  // Fixed to the viewport so that scrolling a grid wider than the window can't carry it out of view. On a
+  // phone it's a sheet along the bottom that stays above the keyboard.
   aside: {
     position: 'fixed',
     top: { default: 0, [NARROW]: 'auto' },
     right: 0,
-    bottom: 0,
+    bottom: { default: 0, [NARROW]: 'var(--keyboard-inset, 0px)' },
     left: { default: null, [NARROW]: 0 },
-    zIndex: 4,
+    zIndex: 5,
     boxSizing: 'border-box',
     width: { default: PANEL_WIDTH, [NARROW]: 'auto' },
-    maxHeight: { default: null, [NARROW]: '62dvh' },
+    maxHeight: { default: null, [NARROW]: 'calc(var(--viewport-height, 100dvh) - 2.5rem)' },
     overflowY: 'auto',
+    overscrollBehavior: 'contain',
+    paddingBottom: { default: null, [NARROW]: 'env(safe-area-inset-bottom)' },
     borderWidth: 0,
     borderStyle: 'solid',
     borderColor: '#c4c7c5',
     borderLeftWidth: { default: '1px', [NARROW]: 0 },
-    borderTopWidth: { default: 0, [NARROW]: '1px' },
+    borderRadius: { default: 0, [NARROW]: '14px 14px 0 0' },
     backgroundColor: '#fff',
     boxShadow: { default: null, [NARROW]: '0 -6px 24px rgba(0, 0, 0, 0.18)' },
   },
+  backdrop: { position: 'fixed', inset: 0, zIndex: 5, backgroundColor: 'rgba(0, 0, 0, 0.32)' },
+  // On a phone the content scrolls in its own box between the toolbar and the tab bar, so a grid wider
+  // than the screen can't widen the page and carry the tab bar off screen.
+  phoneRoot: { display: 'flex', flexDirection: 'column', height: '100dvh' },
+  // Top-aligned so the grid is as tall as its rows, which keeps its sticky header pinned all the way down.
+  phoneBody: { flexGrow: 1, alignItems: 'flex-start', minHeight: 0, overflow: 'auto', overscrollBehavior: 'contain' },
+  tabBar: {
+    flexShrink: 0,
+    display: 'flex',
+    padding: '0.25rem 0.5rem env(safe-area-inset-bottom)',
+    borderTopWidth: '1px',
+    borderTopStyle: 'solid',
+    borderTopColor: GRID_COLOR,
+    backgroundColor: '#fff',
+  },
+  tabBarButton: {
+    flex: 1,
+    display: 'flex',
+    flexDirection: 'column',
+    alignItems: 'center',
+    gap: '2px',
+    minHeight: '3rem',
+    padding: '0.3rem',
+    borderWidth: 0,
+    font: 'inherit',
+    fontSize: '11px',
+    color: '#5f6368',
+    backgroundColor: 'transparent',
+    WebkitTapHighlightColor: 'transparent',
+  },
+  tabBarSelected: { color: '#1a73e8' },
   calendarHeader: {
     position: 'sticky',
     top: 0,

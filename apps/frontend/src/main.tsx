@@ -4,6 +4,7 @@ import { createRoot } from 'react-dom/client';
 // Besides the page reset, this is the stylesheet the StyleX plugin appends the app's compiled rules to.
 import './global.css';
 import { SyncIndicator, engine, useTrainingState } from './sync.tsx';
+import { trackVisualViewport } from './training/controls.tsx';
 import { TrainingCalendar } from './training/TrainingCalendar.tsx';
 
 function App() {
@@ -17,6 +18,7 @@ function App() {
 }
 
 engine.start();
+trackVisualViewport();
 // Sends pending edits and pulls edits made on other devices as soon as the page is back in use or the
 // network returns, without waiting out a retry delay.
 for (const event of ['focus', 'online'] as const) {
