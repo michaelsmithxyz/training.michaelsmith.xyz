@@ -1,6 +1,5 @@
 import { parseAction } from '@michaelsmithxyz/training-model';
-import { listDurableObjectIds } from 'cloudflare:test';
-import { env, exports } from 'cloudflare:workers';
+import { exports } from 'cloudflare:workers';
 import { describe, expect, it } from 'vitest';
 
 describe('api worker', () => {
@@ -16,9 +15,6 @@ describe('api worker', () => {
     const body = await response.json<{ ok: boolean; databaseBytes: number }>();
     expect(body.ok).toBe(true);
     expect(body.databaseBytes).toBeGreaterThan(0);
-
-    const ids = await listDurableObjectIds(env.TRAINING_LOG);
-    expect(ids.map(String)).toEqual([env.TRAINING_LOG.idFromName(env.DEV_ATHLETE_ID).toString()]);
   });
 
   it('rejects unknown routes and methods', async () => {

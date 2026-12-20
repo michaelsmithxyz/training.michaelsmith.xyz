@@ -14,6 +14,7 @@ import {
   type ActionResult,
   type Snapshot,
 } from '@michaelsmithxyz/training-model';
+import { createExecutionContext } from 'cloudflare:test';
 import { env } from 'cloudflare:workers';
 import { describe, expect, it } from 'vitest';
 
@@ -23,7 +24,11 @@ const IncomingRequest = Request<unknown, IncomingRequestCfProperties>;
 
 // Each test calls the Worker as a different athlete, so each gets its own empty, seeded Durable Object.
 function request(athlete: string, path: string, init?: RequestInit<IncomingRequestCfProperties>): Promise<Response> {
-  return worker.fetch(new IncomingRequest(`http://localhost${path}`, init), { ...env, DEV_ATHLETE_ID: athlete });
+  return worker.fetch(
+    new IncomingRequest(`http://localhost${path}`, init),
+    { ...env, DEV_ATHLETE_ID: athlete },
+    createExecutionContext(),
+  );
 }
 
 function importAction(id: string, args: ActionArgs<'importSheet'>): Action {

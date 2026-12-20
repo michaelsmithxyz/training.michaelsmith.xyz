@@ -10,8 +10,8 @@ import * as stylex from '@stylexjs/stylex';
 import { useSyncExternalStore } from 'react';
 
 /**
- * Calls the API under /api at the page's own origin: in production the Worker serves both the app and
- * the API behind one Access hostname, and in development Vite proxies /api to `wrangler dev`.
+ * Calls the API under /api at the page's own origin, where one Worker serves both the app and the API:
+ * behind one Access hostname in production, and inside the Vite dev server locally.
  */
 async function request(path: string, init?: RequestInit): Promise<unknown> {
   if (!navigator.onLine) {

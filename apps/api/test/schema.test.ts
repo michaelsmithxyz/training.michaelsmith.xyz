@@ -8,7 +8,7 @@ import {
   type TrainingState,
 } from '@michaelsmithxyz/training-model';
 import { evictDurableObject, runInDurableObject } from 'cloudflare:test';
-import { env } from 'cloudflare:workers';
+import { exports } from 'cloudflare:workers';
 import { describe, expect, it } from 'vitest';
 
 import {
@@ -23,7 +23,7 @@ import {
 import { SCHEMA_VERSION, migrate } from '../src/schema.ts';
 
 function logStub(name: string) {
-  return env.TRAINING_LOG.get(env.TRAINING_LOG.idFromName(name));
+  return exports.TrainingLog.getByName(name);
 }
 
 function readWorkoutTypes(sql: SqlStorage) {

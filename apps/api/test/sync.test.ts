@@ -11,6 +11,7 @@ import {
   type SyncStore,
   type SyncTransport,
 } from '@michaelsmithxyz/training-model';
+import { createExecutionContext } from 'cloudflare:test';
 import { env } from 'cloudflare:workers';
 import { describe, expect, it } from 'vitest';
 
@@ -20,10 +21,14 @@ const IncomingRequest = Request<unknown, IncomingRequestCfProperties>;
 
 // Each test syncs as a different athlete, so each gets its own empty, seeded Durable Object.
 async function call(athlete: string, path: string, init?: RequestInit<IncomingRequestCfProperties>): Promise<unknown> {
-  const response = await worker.fetch(new IncomingRequest(`http://localhost${path}`, init), {
-    ...env,
-    DEV_ATHLETE_ID: athlete,
-  });
+  const response = await worker.fetch(
+    new IncomingRequest(`http://localhost${path}`, init),
+    {
+      ...env,
+      DEV_ATHLETE_ID: athlete,
+    },
+    createExecutionContext(),
+  );
   if (response.status === 400) {
     throw new TransportError('invalid', (await response.json<{ error: string }>()).error);
   }

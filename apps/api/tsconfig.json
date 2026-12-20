@@ -18,5 +18,5 @@
     "skipLibCheck": true,
     "noEmit": true
   },
-  "include": ["src", "test", "worker-configuration.d.ts", "vitest.config.ts"]
+  "include": ["src", "test", ".cloudflare/types", "../frontend/cloudflare.config.ts", "vitest.config.ts"]
 }

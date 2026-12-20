@@ -1,13 +1,9 @@
-[tasks."dev:api"]
-description = "Run the API Worker locally with wrangler"
-dir = "{{config_root}}/apps/api"
-run = "pnpm dev"
-
-[tasks."dev:frontend"]
-description = "Run the Vite dev server, proxying /api to the local Worker"
+[tasks.dev]
+description = "Run the frontend and the API Worker together in the Vite dev server"
 dir = "{{config_root}}/apps/frontend"
 run = "pnpm dev"
 
-[tasks.dev]
-description = "Run the API Worker and the frontend dev server together"
-depends = ["dev:api", "dev:frontend"]
+[tasks.deploy]
+description = "Build and deploy the Worker, with the frontend as its static assets"
+dir = "{{config_root}}/apps/frontend"
+run = "pnpm run deploy"

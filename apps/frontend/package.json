@@ -3,10 +3,11 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "dev": "vite",
-    "build": "tsc && vite build",
+    "dev": "cf dev",
+    "build": "tsc && cf build",
     "typecheck": "tsc",
-    "test": "node --test 'src/**/*.test.ts'"
+    "test": "node --test 'src/**/*.test.ts'",
+    "deploy": "tsc && cf deploy"
   },
   "dependencies": {
     "@michaelsmithxyz/training-model": "workspace:*",
@@ -15,10 +16,12 @@
     "react-dom": "^19.3.1"
   },
   "devDependencies": {
+    "@cloudflare/vite-plugin": "^2.2.0",
     "@stylexjs/unplugin": "^0.19.2",
     "@types/node": "^26.6.12",
     "@types/react": "^19.3.4",
     "@types/react-dom": "^19.3.0",
+    "cf": "^1.2.0",
     "typescript": "^7.0.2",
     "vite": "^8.4.4"
   }

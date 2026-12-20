@@ -4,7 +4,7 @@ import { defineConfig } from 'vitest/config';
 export default defineConfig({
   plugins: [
     cloudflareTest({
-      wrangler: { configPath: './wrangler.jsonc' },
+      config: '../frontend/cloudflare.config.ts',
       miniflare: { bindings: { DEV_ATHLETE_ID: 'me' } },
     }),
   ],

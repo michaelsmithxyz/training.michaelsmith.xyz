@@ -1,4 +1,5 @@
-import { env } from 'cloudflare:workers';
+import { createExecutionContext } from 'cloudflare:test';
+import { env, exports } from 'cloudflare:workers';
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import worker from '../src/index.ts';
@@ -55,7 +56,11 @@ function claims(overrides: object = {}): object {
 
 function request(path: string, token?: string, requestEnv: Env = accessEnv): Promise<Response> {
   const headers = new Headers(token === undefined ? {} : { 'Cf-Access-Jwt-Assertion': token });
-  return worker.fetch(new IncomingRequest(`https://training.example.com${path}`, { headers }), requestEnv);
+  return worker.fetch(
+    new IncomingRequest(`https://training.example.com${path}`, { headers }),
+    requestEnv,
+    createExecutionContext(),
+  );
 }
 
 let signingKey: CryptoKeyPair;
@@ -109,10 +114,7 @@ describe('Cloudflare Access authentication', () => {
       await sign(signingKey.privateKey, 'key-1', claims()),
     );
     expect(snapshot.status).toBe(200);
-    const direct = await env.TRAINING_LOG.get(env.TRAINING_LOG.idFromName('access-runner')).snapshot(
-      '2026-12-14',
-      '2026-12-20',
-    );
+    const direct = await exports.TrainingLog.getByName('access-runner').snapshot('2026-12-14', '2026-12-20');
     expect(await snapshot.json()).toEqual(direct);
   });
 
@@ -193,7 +195,11 @@ describe('Cloudflare Access authentication', () => {
 
   it('skips Access only for loopback requests when the local bypass is set', async () => {
     const devEnv = { ...accessEnv, DEV_ATHLETE_ID: 'access-dev' };
-    const local = await worker.fetch(new IncomingRequest('http://localhost/api/health/log'), devEnv);
+    const local = await worker.fetch(
+      new IncomingRequest('http://localhost/api/health/log'),
+      devEnv,
+      createExecutionContext(),
+    );
     expect(local.status).toBe(200);
 
     const remote = await request('/api/health/log', undefined, devEnv);

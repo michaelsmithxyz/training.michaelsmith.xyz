@@ -22,7 +22,7 @@ import {
   type WorkoutTypeRow,
 } from '../src/rows.ts';
 
-const log = () => env.TRAINING_LOG.get(env.TRAINING_LOG.idFromName(env.DEV_ATHLETE_ID));
+const log = () => exports.TrainingLog.getByName(env.DEV_ATHLETE_ID);
 
 function envelope(id: string) {
   return { id, version: 1, createdAt: '2026-12-19T12:00:00Z' } as const;

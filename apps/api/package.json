@@ -3,11 +3,9 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "dev": "wrangler dev --var DEV_ATHLETE_ID:me",
-    "deploy": "pnpm --filter @michaelsmithxyz/training-frontend build && wrangler deploy",
-    "typecheck": "wrangler types --strict-vars=false --check && tsc",
+    "typecheck": "pnpm types && tsc",
     "test": "vitest run",
-    "types": "wrangler types --strict-vars=false"
+    "types": "cf workers types -c ../frontend/cloudflare.config.ts -o .cloudflare/types/index.d.ts"
   },
   "dependencies": {
     "@michaelsmithxyz/training-model": "workspace:*",
@@ -16,8 +14,8 @@
   "devDependencies": {
     "@cloudflare/vitest-plugin": "^1.13.0",
     "@michaelsmithxyz/training-import": "workspace:*",
+    "cf": "^1.2.0",
     "typescript": "^7.0.2",
-    "vitest": "^5.1.2",
-    "wrangler": "^4.176.0"
+    "vitest": "^5.1.2"
   }
 }

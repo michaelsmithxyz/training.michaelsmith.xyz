@@ -47,7 +47,7 @@ const RS256 = { name: 'RSASSA-PKCS1-v1_5', hash: 'SHA-256' } as const;
  * Authenticates a request with the Cloudflare Access JWT in `Cf-Access-Jwt-Assertion` and maps the token's email to
  * an athlete id through `ACCESS_ATHLETES`. Returns a 401 response for a missing or invalid token, 403 for a valid
  * token whose email has no athlete, and 500 when the Access settings are missing or malformed. A request to a
- * loopback hostname skips the token check when `DEV_ATHLETE_ID` is set, for `wrangler dev` and tests.
+ * loopback hostname skips the token check when `DEV_ATHLETE_ID` is set, for `cf dev` and tests.
  */
 export async function authenticate(request: Request, env: Env): Promise<Authentication> {
   if (env.DEV_ATHLETE_ID !== '' && LOCAL_HOSTNAMES.has(new URL(request.url).hostname)) {
