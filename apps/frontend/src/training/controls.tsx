@@ -125,6 +125,7 @@ export const icons = {
   close: <path d="M6 6l12 12M18 6L6 18" />,
   up: <path d="M6 15l6-6 6 6" />,
   down: <path d="M6 9l6 6 6-6" />,
+  back: <path d="M15 6l-6 6 6 6" />,
   trash: <path d="M4 7h16M10 11v6M14 11v6M6 7l1 13h10l1-13M9 7V4h6v3" />,
   archive: <path d="M3 4h18v4H3zM5 8v12h14V8M10 12h4" />,
   restore: <path d="M4 12a8 8 0 1 0 3-6.2M4 4v4h4" />,
@@ -398,8 +399,24 @@ export function MenuButton({ item }: { item: MenuItem }) {
 }
 
 const COARSE = '@media (pointer: coarse)';
+const NARROW = '@media (max-width: 700px)';
 
 export const styles = stylex.create({
+  // A side panel's title row, as tall as the calendar's toolbar beside it so their bottom borders line up.
+  // On a phone the panel is a bottom sheet, and the row grows to fit its Done button.
+  panelHeader: {
+    boxSizing: 'border-box',
+    height: { default: '2.25rem', [NARROW]: 'auto' },
+    display: 'flex',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: '0.5rem',
+    padding: { default: '0 0.25rem 0 1rem', [NARROW]: '0.35rem 0.4rem 0.35rem 1rem' },
+    borderBottomWidth: '1px',
+    borderBottomStyle: 'solid',
+    borderBottomColor: '#e1e3e1',
+  },
+  panelTitle: { margin: 0, fontSize: '14px', fontWeight: 600, lineHeight: 1.25, whiteSpace: 'nowrap' },
   field: {
     display: 'flex',
     flexDirection: 'column',

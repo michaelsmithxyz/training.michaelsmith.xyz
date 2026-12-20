@@ -46,6 +46,8 @@ interface DayInspectorProps {
   send: (bodies: readonly ActionBody[]) => void;
   newSessionId: () => string;
   onSelect: (date: string, sessionId: string | null) => void;
+  /** Returns to the list of weeks; without it the header has no back button. */
+  onBack?: (() => void) | undefined;
   onClose: () => void;
 }
 
@@ -61,6 +63,7 @@ export function DayInspector({
   send,
   newSessionId,
   onSelect,
+  onBack,
   onClose,
 }: DayInspectorProps) {
   const day = useMemo(() => dayViewOn(state, date), [state, date]);
@@ -71,12 +74,17 @@ export function DayInspector({
 
   return (
     <>
-      <div {...stylex.props(styles.header)}>
-        <div>
-          <h2 {...stylex.props(styles.title)}>{longDate(date)}</h2>
+      <div {...stylex.props(controls.panelHeader, styles.header)}>
+        {onBack && (
+          <IconButton label="Back to weeks" onClick={onBack}>
+            <Icon>{icons.back}</Icon>
+          </IconButton>
+        )}
+        <div {...stylex.props(styles.heading)}>
+          <h2 {...stylex.props(controls.panelTitle)}>{longDate(date)}</h2>
           <div {...stylex.props(styles.subtitle)}>
             Week {isoWeekOf(new Date(`${date}T00:00:00Z`)).week}
-            {day.sessions.length > 1 && ` · ${day.sessions.length} sessions · ${formatDistance(runMiles)}`}
+            {day.sessions.length > 1 && ` · ${formatDistance(runMiles)}`}
           </div>
         </div>
         {phone ? (
@@ -382,21 +390,8 @@ function TypeChips({ typeId, choices, onChange }: TypeFieldProps) {
 }
 
 const styles = stylex.create({
-  header: {
-    position: 'sticky',
-    top: 0,
-    zIndex: 1,
-    backgroundColor: '#fff',
-    display: 'flex',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    gap: '0.5rem',
-    padding: '0.6rem 0.5rem 0.6rem 1rem',
-    borderBottomWidth: '1px',
-    borderBottomStyle: 'solid',
-    borderBottomColor: '#e1e3e1',
-  },
-  title: { margin: 0, fontSize: '16px', fontWeight: 600 },
+  header: { position: 'sticky', top: 0, zIndex: 1, backgroundColor: '#fff' },
+  heading: { flexGrow: 1, minWidth: 0, display: 'flex', alignItems: 'baseline', gap: '0.5rem' },
   done: {
     minHeight: '2.75rem',
     padding: '0 1rem',
@@ -437,7 +432,7 @@ const styles = stylex.create({
     backgroundColor: '#f1f3f4',
   },
   selectedChip: { outline: '2px solid #1f1f1f', outlineOffset: '-1px' },
-  subtitle: { marginTop: '0.15rem', fontSize: '13px', color: '#5f6368' },
+  subtitle: { overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', fontSize: '12px', color: '#5f6368' },
   body: {
     display: 'flex',
     flexDirection: 'column',

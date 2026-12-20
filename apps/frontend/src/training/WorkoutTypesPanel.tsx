@@ -2,7 +2,7 @@ import type { ActionBody, TrainingState, WorkoutType } from '@michaelsmithxyz/tr
 import * as stylex from '@stylexjs/stylex';
 import { useMemo } from 'react';
 
-import { Icon, IconButton, TextField, icons } from './controls.tsx';
+import { Icon, IconButton, TextField, styles as controls, icons } from './controls.tsx';
 import { sortedTypes, typeColor } from './view.ts';
 
 interface WorkoutTypesPanelProps {
@@ -126,16 +126,13 @@ export function WorkoutTypesPanel({ state, send, newTypeId, onClose }: WorkoutTy
 
   return (
     <>
-      <div {...stylex.props(styles.header)}>
-        <h2 {...stylex.props(styles.title)}>Workout types</h2>
+      <div {...stylex.props(controls.panelHeader)}>
+        <h2 {...stylex.props(controls.panelTitle)}>Workout types</h2>
         <IconButton label="Close workout types" onClick={onClose}>
           <Icon>{icons.close}</Icon>
         </IconButton>
       </div>
       <div {...stylex.props(styles.body)}>
-        <p {...stylex.props(styles.hint)}>
-          The picker lists types in this order. Checked types show as a blank cell, like EASY.
-        </p>
         <ul {...stylex.props(styles.list)}>{active.map((type, i) => row(type, i))}</ul>
         <button
           type="button"
@@ -163,18 +160,7 @@ export function WorkoutTypesPanel({ state, send, newTypeId, onClose }: WorkoutTy
 }
 
 const styles = stylex.create({
-  header: {
-    display: 'flex',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    padding: '0.6rem 0.5rem 0.6rem 1rem',
-    borderBottomWidth: '1px',
-    borderBottomStyle: 'solid',
-    borderBottomColor: '#e1e3e1',
-  },
-  title: { margin: 0, fontSize: '16px', fontWeight: 600 },
   body: { display: 'flex', flexDirection: 'column', gap: '0.5rem', padding: '0.9rem 1rem 1.2rem' },
-  hint: { margin: 0, fontSize: '13px', color: '#5f6368' },
   list: { display: 'flex', flexDirection: 'column', gap: '0.35rem', margin: 0, padding: 0, listStyle: 'none' },
   row: { display: 'flex', alignItems: 'center', gap: '0.25rem' },
   archived: { opacity: 0.55 },

@@ -51,7 +51,7 @@ interface WeekListProps {
   today: string;
   /** The ISO years the list can scroll through, in order. */
   years: readonly number[];
-  /** A day to scroll to and center; each new object scrolls again. */
+  /** A day to open on, or scroll to and center, and focus; each new object scrolls again. */
   reveal: { readonly date: string } | null;
   send: (bodies: readonly ActionBody[]) => void;
   /** Must keep its identity across renders, so unchanged weeks skip re-rendering. */
@@ -59,8 +59,8 @@ interface WeekListProps {
 }
 
 /**
- * The phone layout's main view: the weeks of `years` as one scrolling list with a row per day, opened on
- * the current week. Only the weeks near those scrolled into view are rendered. Days before today are
+ * The weeks of `years` as one scrolling list with a row per day, opened on the week of `reveal` or else the
+ * current week. It's the phone layout's main view and the desktop's side panel. Only the weeks near those scrolled into view are rendered. Days before today are
  * faded, and tapping a day calls `onOpenDay`. Tapping a week's note, or Add week note, edits it in a sheet.
  */
 export function WeekList({ state, choices, today, years, reveal, send, onOpenDay }: WeekListProps) {
@@ -70,10 +70,10 @@ export function WeekList({ state, choices, today, years, reveal, send, onOpenDay
     first: isoDate(mondayOf({ year: firstYear, week: 1 })),
     last: isoDate(mondayOf({ year: lastYear, week: isoWeeksInYear(lastYear) })),
   };
-  const [range, setRange] = useState<Range>(() => {
-    const thisWeek = mondayOfDate(today);
-    return clampRange({ first: addWeeks(thisWeek, -WEEKS_BEFORE), count: WEEKS_BEFORE + 1 + WEEKS_AFTER }, bounds);
-  });
+  const [openingWeek] = useState(() => mondayOfDate(reveal?.date ?? today));
+  const [range, setRange] = useState<Range>(() =>
+    clampRange({ first: addWeeks(openingWeek, -WEEKS_BEFORE), count: WEEKS_BEFORE + 1 + WEEKS_AFTER }, bounds),
+  );
   const [revealed, setRevealed] = useState(reveal);
   if (reveal !== revealed) {
     setRevealed(reveal);
@@ -94,13 +94,14 @@ export function WeekList({ state, choices, today, years, reveal, send, onOpenDay
     setDerived(derived);
   }
 
-  const [openingWeek] = useState(() => mondayOfDate(today));
   useLayoutEffect(() => {
     document.getElementById(weekId(openingWeek))?.scrollIntoView({ block: 'start' });
   }, [openingWeek]);
   useLayoutEffect(() => {
     if (reveal) {
-      document.getElementById(weekListDayId(reveal.date))?.scrollIntoView({ block: 'center' });
+      const row = document.getElementById(weekListDayId(reveal.date));
+      row?.scrollIntoView({ block: 'center' });
+      row?.focus({ preventScroll: true });
     }
   }, [reveal]);
 
@@ -360,6 +361,7 @@ const styles = stylex.create({
     flexGrow: 1,
     alignSelf: 'stretch',
     minWidth: 0,
+    minHeight: 0,
     overflowY: 'auto',
     overscrollBehavior: 'contain',
     display: 'flex',

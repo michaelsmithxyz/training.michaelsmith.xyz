@@ -86,7 +86,6 @@ export function CommandPalette({ today, commands, onJump, onClose }: CommandPale
         <input
           autoFocus
           aria-label="Go to a day or run a command"
-          placeholder="Today, thu, 12/3, week 52, add session…"
           {...stylex.props(styles.input)}
           value={query}
           onChange={(e) => {

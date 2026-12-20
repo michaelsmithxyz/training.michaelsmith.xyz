@@ -13,6 +13,7 @@ import {
   memo,
   useCallback,
   useEffect,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
@@ -23,7 +24,17 @@ import {
 } from 'react';
 
 import { CommandPalette, type PaletteCommand } from './CommandPalette.tsx';
-import { Icon, anchorAt, anchorTo, icons, useDraft, useIsPhone, type Anchor } from './controls.tsx';
+import {
+  Icon,
+  IconButton,
+  anchorAt,
+  anchorTo,
+  styles as controls,
+  icons,
+  useDraft,
+  useIsPhone,
+  type Anchor,
+} from './controls.tsx';
 import { DayInspector } from './DayInspector.tsx';
 import { NotesPopover } from './NotesPopover.tsx';
 import { SessionMenu } from './SessionMenu.tsx';
@@ -79,9 +90,9 @@ interface CellHandlers {
 /**
  * Editable weekly training calendar laid out like the training-log spreadsheet: a tab per ISO
  * year, then one three-row block per ISO week of the selected year with a notes column. Each day
- * shows its first session. A side panel shows the focused day in full or edits the workout types,
- * and ⌘K opens a palette to go to a day or run a command. Opens on the current ISO year. On a phone it
- * opens on a list of weeks instead, with the grid a tab away, and the side panel opens as a bottom sheet.
+ * shows its first session. A side panel shows a list of weeks, a day in full, or the workout types,
+ * and ⌘K opens a palette to go to a day or run a command. Opens on the current week. On a phone it
+ * opens on the list of weeks instead, with the grid a tab away, and the side panel opens as a bottom sheet.
  */
 export function TrainingCalendar({ state, dispatch }: TrainingCalendarProps) {
   const [today] = useState(localToday);
@@ -90,14 +101,16 @@ export function TrainingCalendar({ state, dispatch }: TrainingCalendarProps) {
   const years = useMemo(() => tabYears(yearsWithData(state), currentYear), [state, currentYear]);
   const choices = useMemo(() => typeChoices(state.workoutTypes), [state.workoutTypes]);
   const [focus, setFocus] = useState<Focus>({ date: today, sessionId: null });
-  const [panel, setPanel] = useState<'day' | 'types' | null>(null);
+  // On a desktop, 'list' is the week list in the side panel, from which a day opens as 'day'.
+  const [panel, setPanel] = useState<'list' | 'day' | 'types' | null>(null);
   const [notes, setNotes] = useState<{ date: string; anchor: Anchor } | null>(null);
   const [menu, setMenu] = useState<{ date: string; anchor: Anchor } | null>(null);
   const [palette, setPalette] = useState(false);
   const phone = useIsPhone();
   const [phoneView, setPhoneView] = useState<'week' | 'calendar'>('week');
   const showList = phone && phoneView === 'week';
-  // A day for the week list to scroll to, set by jumping to a day while it shows.
+  // A day for the week list to scroll to and focus, set by jumping to a day while the list shows or by
+  // going back to the list from that day.
   const [listReveal, setListReveal] = useState<{ date: string } | null>(null);
   // A day to scroll to and focus once a jump's year tab has rendered.
   const pendingScroll = useRef<string | null>(null);
@@ -156,6 +169,10 @@ export function TrainingCalendar({ state, dispatch }: TrainingCalendarProps) {
     return () => window.removeEventListener('keydown', onKeyDown);
   }, []);
 
+  useLayoutEffect(() => {
+    document.getElementById(dayCellId(today))?.scrollIntoView({ block: 'center' });
+  }, [today]);
+
   useEffect(() => {
     if (pendingScroll.current === null) {
       return;
@@ -172,11 +189,15 @@ export function TrainingCalendar({ state, dispatch }: TrainingCalendarProps) {
       cells.openDay(date);
       return;
     }
+    if (panel === 'list') {
+      setListReveal({ date });
+    }
     pendingScroll.current = date;
     setYear(isoWeekOf(new Date(`${date}T00:00:00Z`)).year);
     setFocus({ date, sessionId: null });
   };
   const highlightDate = panel === 'day' || notes || menu ? focus.date : null;
+  const sidebarOpen = panel === 'day' || panel === 'list';
   const currentMonday = derived.weeks.find((week) => week.days.some((day) => day.date === today))?.monday ?? null;
 
   return (
@@ -212,11 +233,20 @@ export function TrainingCalendar({ state, dispatch }: TrainingCalendarProps) {
           </button>
           <button
             type="button"
-            aria-label="Day inspector"
-            title="Day inspector (⌥↵)"
-            aria-pressed={panel === 'day'}
-            {...stylex.props(styles.toolButton, panel === 'day' && styles.selectedTab)}
-            onClick={() => (panel === 'day' ? setPanel(null) : cells.openInspector(focus.date, focus.sessionId))}
+            aria-label={phone ? 'Day inspector' : 'Weeks'}
+            title={phone ? 'Day inspector (⌥↵)' : 'Weeks'}
+            aria-pressed={sidebarOpen}
+            {...stylex.props(styles.toolButton, sidebarOpen && styles.selectedTab)}
+            onClick={() => {
+              if (sidebarOpen) {
+                setPanel(null);
+              } else if (phone) {
+                cells.openInspector(focus.date, focus.sessionId);
+              } else {
+                setListReveal(null);
+                setPanel('list');
+              }
+            }}
           >
             <Icon>{icons.inspector}</Icon>
           </button>
@@ -283,11 +313,28 @@ export function TrainingCalendar({ state, dispatch }: TrainingCalendarProps) {
         )}
         {panel && (
           <aside
-            {...stylex.props(styles.aside)}
+            {...stylex.props(styles.aside, panel === 'list' && styles.listAside)}
             data-sheet={phone ? '' : undefined}
-            aria-label={panel === 'day' ? longDate(focus.date) : 'Workout types'}
+            aria-label={panel === 'list' ? 'Weeks' : panel === 'day' ? longDate(focus.date) : 'Workout types'}
           >
-            {panel === 'day' ? (
+            {panel === 'list' ? (
+              <>
+                <div {...stylex.props(controls.panelHeader, styles.listHeader)}>
+                  <IconButton label="Close weeks" onClick={() => setPanel(null)}>
+                    <Icon>{icons.close}</Icon>
+                  </IconButton>
+                </div>
+                <WeekList
+                  state={state}
+                  choices={choices}
+                  today={today}
+                  years={years}
+                  reveal={listReveal}
+                  send={send}
+                  onOpenDay={cells.openDay}
+                />
+              </>
+            ) : panel === 'day' ? (
               <DayInspector
                 key={focus.date}
                 state={state}
@@ -297,6 +344,14 @@ export function TrainingCalendar({ state, dispatch }: TrainingCalendarProps) {
                 send={send}
                 newSessionId={uuidv7}
                 onSelect={(date, sessionId) => setFocus({ date, sessionId })}
+                onBack={
+                  phone
+                    ? undefined
+                    : () => {
+                        setListReveal({ date: focus.date });
+                        setPanel('list');
+                      }
+                }
                 onClose={() => setPanel(null)}
               />
             ) : (
@@ -312,7 +367,10 @@ export function TrainingCalendar({ state, dispatch }: TrainingCalendarProps) {
             type="button"
             aria-pressed={phoneView === 'week'}
             {...stylex.props(styles.tabBarButton, phoneView === 'week' && styles.tabBarSelected)}
-            onClick={() => setPhoneView('week')}
+            onClick={() => {
+              setPhoneView('week');
+              setListReveal(null);
+            }}
           >
             <TabIcon d="M8 6h12M8 12h12M8 18h12M4 6h.01M4 12h.01M4 18h.01" />
             Week
@@ -819,6 +877,7 @@ function DistanceInput({ label, miles, dayProps, onCommit }: DistanceInputProps)
 
 const ROW_HEIGHT = '1.75rem';
 const HEADER_HEIGHT = '2.25rem';
+const TOOLBAR_HEIGHT = '2.25rem';
 const GRID_COLOR = '#e1e3e1';
 const WEEK_LINE_COLOR = '#b4b7b5';
 const FOCUS_RING = '2px solid #1a73e8';
@@ -844,7 +903,14 @@ const styles = stylex.create({
     color: '#1f1f1f',
     backgroundColor: '#fff',
   },
+  // On a desktop the toolbar stays at the top of the window, with the column header pinned below it. On a
+  // phone the grid scrolls in its own box below the toolbar.
   toolbar: {
+    position: { default: 'sticky', [NARROW]: 'static' },
+    top: 0,
+    zIndex: 4,
+    boxSizing: 'border-box',
+    height: TOOLBAR_HEIGHT,
     display: 'flex',
     borderBottomWidth: '1px',
     borderBottomStyle: 'solid',
@@ -930,6 +996,9 @@ const styles = stylex.create({
     backgroundColor: '#fff',
     boxShadow: { default: null, [NARROW]: '0 -6px 24px rgba(0, 0, 0, 0.18)' },
   },
+  // The week list scrolls itself, so it can grow its range of weeks as it scrolls.
+  listAside: { display: 'flex', flexDirection: 'column', overflowY: 'hidden' },
+  listHeader: { flexShrink: 0, justifyContent: 'flex-end' },
   backdrop: { position: 'fixed', inset: 0, zIndex: 5, backgroundColor: 'rgba(0, 0, 0, 0.32)' },
   // On a phone the content scrolls in its own box between the toolbar and the tab bar, so a grid wider
   // than the screen can't widen the page and carry the tab bar off screen.
@@ -963,7 +1032,7 @@ const styles = stylex.create({
   tabBarSelected: { color: '#1a73e8' },
   calendarHeader: {
     position: 'sticky',
-    top: 0,
+    top: { default: TOOLBAR_HEIGHT, [NARROW]: 0 },
     zIndex: 3,
     display: 'grid',
     gridTemplateColumns: COLUMNS,
