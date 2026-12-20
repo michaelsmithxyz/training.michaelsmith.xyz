@@ -104,8 +104,12 @@ export function parseYearTab(csv: string): YearTab {
     row += 3;
 
     const monday = blockMonday(cell(descriptionRow, 0), previousMonday);
-    if (monday.problem !== undefined) flag(descriptionRow, 0, 'date', monday.problem);
-    if (monday.ms === null) continue;
+    if (monday.problem !== undefined) {
+      flag(descriptionRow, 0, 'date', monday.problem);
+    }
+    if (monday.ms === null) {
+      continue;
+    }
     previousMonday = monday.ms;
     const mondayDate = isoDate(monday.ms);
     const number = Number(label[1]);
@@ -115,11 +119,15 @@ export function parseYearTab(csv: string): YearTab {
 
     const totalText = /^Σ\s*(.*)$/u.exec(cell(distanceRow, 0));
     const totalMiles = totalText === null ? null : (parseDistance(totalText[1] ?? '') ?? null);
-    if (totalMiles === null) flag(distanceRow, 0, 'total', 'Expected a Σ total such as "Σ 40mi"');
+    if (totalMiles === null) {
+      flag(distanceRow, 0, 'total', 'Expected a Σ total such as "Σ 40mi"');
+    }
     weeks.push({ monday: mondayDate, number, totalMiles });
 
     const weekNote = cell(typeRow, NOTES_COLUMN);
-    if (weekNote !== '') notes.push({ scope: 'week', date: mondayDate, body: weekNote });
+    if (weekNote !== '') {
+      notes.push({ scope: 'week', date: mondayDate, body: weekNote });
+    }
     for (const otherRow of [distanceRow, descriptionRow]) {
       if (cell(otherRow, NOTES_COLUMN) !== '') {
         flag(otherRow, NOTES_COLUMN, 'layout', 'Ignored text below the week note');
@@ -142,7 +150,9 @@ export function parseYearTab(csv: string): YearTab {
 
       let durationS: number | null = null;
       if (typeName === '' && distanceText === '') {
-        if (description === '') continue;
+        if (description === '') {
+          continue;
+        }
         if (!DURATION.test(description)) {
           notes.push({ scope: 'day', date, body: description });
           flag(descriptionRow, column, 'dayNote', `Imported as a day note on ${date}`);
@@ -155,7 +165,9 @@ export function parseYearTab(csv: string): YearTab {
       }
 
       if (typeName === 'REST' && miles === null) {
-        if (description !== '') notes.push({ scope: 'day', date, body: description });
+        if (description !== '') {
+          notes.push({ scope: 'day', date, body: description });
+        }
         continue;
       }
       let typeId = typeName === '' ? 'easy' : workoutTypeId(typeName);
@@ -205,7 +217,9 @@ function parseDuration(text: string): number | null {
   const match = (pattern: RegExp) => {
     pattern.lastIndex = index;
     const result = pattern.exec(text);
-    if (result !== null) index = pattern.lastIndex;
+    if (result !== null) {
+      index = pattern.lastIndex;
+    }
     return result;
   };
 
@@ -213,7 +227,9 @@ function parseDuration(text: string): number | null {
     let total = 0;
     do {
       const term = parseTerm();
-      if (term === null) return null;
+      if (term === null) {
+        return null;
+      }
       total += term;
     } while (match(/\s*\+/uy) !== null);
     return total;
@@ -228,7 +244,9 @@ function parseDuration(text: string): number | null {
     for (let part = match(amount); part !== null; part = match(amount)) {
       seconds = (seconds ?? 0) + Number(part[1]) * (part[2] === undefined ? 1 : 60);
     }
-    if (seconds !== null) match(label);
+    if (seconds !== null) {
+      match(label);
+    }
     return seconds;
   };
 
@@ -280,7 +298,9 @@ function sessionId(date: string, position: number): string {
 /** Reads the names below `Workouts` in the Settings columns (J and K), which may skip rows. */
 function settingsWorkouts(rows: readonly (readonly string[])[]): string[] {
   const start = rows.findIndex((row) => row[SETTINGS_COLUMN]?.trim() === 'Workouts');
-  if (start === -1) return [];
+  if (start === -1) {
+    return [];
+  }
   return rows
     .slice(start + 1)
     .flatMap((row) => row.slice(SETTINGS_COLUMN, SETTINGS_COLUMN + 2).map((name) => name.trim()))

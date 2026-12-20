@@ -145,13 +145,19 @@ function diffTable<Table extends string, Row>(
   after: ReadonlyMap<string, Row>,
 ): RowChange<Table, Row>[] {
   const changes: RowChange<Table, Row>[] = [];
-  if (before === after) return changes;
+  if (before === after) {
+    return changes;
+  }
   for (const [key, row] of before) {
     const next = after.get(key) ?? null;
-    if (next !== row) changes.push({ table, before: row, after: next });
+    if (next !== row) {
+      changes.push({ table, before: row, after: next });
+    }
   }
   for (const [key, row] of after) {
-    if (!before.has(key)) changes.push({ table, before: null, after: row });
+    if (!before.has(key)) {
+      changes.push({ table, before: null, after: row });
+    }
   }
   return changes;
 }

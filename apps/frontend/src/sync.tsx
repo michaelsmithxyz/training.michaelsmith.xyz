@@ -14,7 +14,9 @@ import { useSyncExternalStore } from 'react';
  * the API behind one Access hostname, and in development Vite proxies /api to `wrangler dev`.
  */
 async function request(path: string, init?: RequestInit): Promise<unknown> {
-  if (!navigator.onLine) throw new TransportError('offline', 'This device is offline');
+  if (!navigator.onLine) {
+    throw new TransportError('offline', 'This device is offline');
+  }
   let response: Response;
   try {
     // Cloudflare Access redirects requests without a valid sign-in to its login page on another origin,
@@ -120,12 +122,19 @@ const store: SyncStore = {
   async save({ confirmed, outbox }) {
     const transaction = (await openDatabase()).transaction(RECORDS, 'readwrite', { durability: 'strict' });
     const records = transaction.objectStore(RECORDS);
-    if (confirmed) records.put(confirmed, 'confirmed');
-    if (outbox.actions.length > 0) records.put(outbox, `${OUTBOX_PREFIX}${TAB_ID}`);
-    else records.delete(`${OUTBOX_PREFIX}${TAB_ID}`);
+    if (confirmed) {
+      records.put(confirmed, 'confirmed');
+    }
+    if (outbox.actions.length > 0) {
+      records.put(outbox, `${OUTBOX_PREFIX}${TAB_ID}`);
+    } else {
+      records.delete(`${OUTBOX_PREFIX}${TAB_ID}`);
+    }
     // This tab's outbox now holds the adopted actions, so their old records can go in the same transaction.
     const deleting = adoptedKeys;
-    for (const key of deleting) records.delete(key);
+    for (const key of deleting) {
+      records.delete(key);
+    }
     await committed(transaction);
     adoptedKeys = adoptedKeys.filter((key) => !deleting.includes(key));
   },
@@ -149,7 +158,9 @@ export function SyncIndicator() {
   const view = useSyncExternalStore(engine.subscribe, engine.getView);
   const problem = view.problems.at(-1);
   const message = statusMessage(view);
-  if (message === null && problem === undefined) return null;
+  if (message === null && problem === undefined) {
+    return null;
+  }
   const alarming = view.status === 'failed' || view.status === 'unauthorized';
   return (
     <output {...stylex.props(styles.root)}>
@@ -182,19 +193,25 @@ function statusMessage(view: SyncView): string | null {
   const edits = `${view.pending} ${view.pending === 1 ? 'edit' : 'edits'}`;
   switch (view.status) {
     case 'offline':
-      if (view.state === null) return "Offline; can't load the training log";
+      if (view.state === null) {
+        return "Offline; can't load the training log";
+      }
       return view.pending > 0 ? `Offline — ${edits} pending` : 'Offline';
     case 'unauthorized':
       return view.pending > 0
         ? `Signed out; ${edits} saved on this device. Reload to sign in and send them.`
         : 'Signed out. Reload to sign in.';
     case 'failed':
-      if (view.state === null) return `Couldn't load the training log: ${view.error ?? ''}`;
+      if (view.state === null) {
+        return `Couldn't load the training log: ${view.error ?? ''}`;
+      }
       return `Sync failed; ${view.pending > 0 ? `${edits} pending; ` : ''}will retry`;
     case 'loading':
     case 'syncing':
     case 'synced':
-      if (view.state === null) return 'Loading…';
+      if (view.state === null) {
+        return 'Loading…';
+      }
       return view.pending > 0 ? 'Saving…' : null;
   }
 }

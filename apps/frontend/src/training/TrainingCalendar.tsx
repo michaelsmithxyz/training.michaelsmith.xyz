@@ -121,7 +121,9 @@ const WeekBlock = memo(function WeekBlock({ week, choices, dispatch }: WeekBlock
   const label = `Week ${week.number}`;
   const editDay = (day: DayView, edit: DayEdit) => {
     const bodies = dayEditActions(day, edit, choices, uuidv7);
-    if (bodies.length > 0) dispatch(stamp(bodies));
+    if (bodies.length > 0) {
+      dispatch(stamp(bodies));
+    }
   };
   const weekNotes = useDraft(week.notes, false, (body) =>
     dispatch(stamp([{ name: 'setNote', version: 1, args: { scope: 'week', date: week.monday, body } }])),
@@ -212,13 +214,19 @@ function useDraft(value: string, commitOnEnter: boolean, onCommit: (text: string
     value: draft ?? value,
     onChange: (e: ChangeEvent<HTMLInputElement | HTMLTextAreaElement>) => setDraft(e.currentTarget.value),
     onBlur: () => {
-      if (!cancelled.current && draft !== null && draft !== value) onCommit(draft);
+      if (!cancelled.current && draft !== null && draft !== value) {
+        onCommit(draft);
+      }
       cancelled.current = false;
       setDraft(null);
     },
     onKeyDown: (e: KeyboardEvent<HTMLInputElement | HTMLTextAreaElement>) => {
-      if (e.key === 'Escape') cancelled.current = true;
-      if (e.key === 'Escape' || (commitOnEnter && e.key === 'Enter')) e.currentTarget.blur();
+      if (e.key === 'Escape') {
+        cancelled.current = true;
+      }
+      if (e.key === 'Escape' || (commitOnEnter && e.key === 'Enter')) {
+        e.currentTarget.blur();
+      }
     },
   };
 }
@@ -249,11 +257,17 @@ function DistanceInput({ label, miles, onCommit }: DistanceInputProps) {
         const parsed = cancelled.current ? undefined : parseDistance(draft ?? '');
         cancelled.current = false;
         setDraft(null);
-        if (parsed !== undefined && parsed !== miles) onCommit(parsed);
+        if (parsed !== undefined && parsed !== miles) {
+          onCommit(parsed);
+        }
       }}
       onKeyDown={(e) => {
-        if (e.key === 'Escape') cancelled.current = true;
-        if (e.key === 'Enter' || e.key === 'Escape') e.currentTarget.blur();
+        if (e.key === 'Escape') {
+          cancelled.current = true;
+        }
+        if (e.key === 'Enter' || e.key === 'Escape') {
+          e.currentTarget.blur();
+        }
       }}
     />
   );

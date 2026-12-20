@@ -147,8 +147,12 @@ describe('session_effective', () => {
   it("matches the model's effective values for planned, overridden, unplanned, skipped, and timed sessions", async () => {
     await runInDurableObject(logStub('fixtures'), (_instance, state) => {
       const { sql } = state.storage;
-      for (const session of sessions) writeChange(sql, { table: 'session', before: null, after: session });
-      for (const row of details) writeChange(sql, { table: 'session_detail', before: null, after: row });
+      for (const session of sessions) {
+        writeChange(sql, { table: 'session', before: null, after: session });
+      }
+      for (const row of details) {
+        writeChange(sql, { table: 'session_detail', before: null, after: row });
+      }
 
       const loaded: TrainingState = {
         ...EMPTY_STATE,

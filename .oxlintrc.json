@@ -15,6 +15,7 @@
   },
   "env": { "browser": true, "es2024": true },
   "rules": {
+    "curly": ["error", "all"],
     // The automatic JSX runtime makes the React import unnecessary.
     "react/react-in-jsx-scope": "off",
     // Inline handlers on DOM elements are cheap; memoized components receive stable props instead.

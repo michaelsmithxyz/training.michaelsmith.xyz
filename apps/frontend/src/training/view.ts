@@ -72,8 +72,11 @@ function sessionsByDate(sessions: Iterable<Session>): Map<string, Session[]> {
   const byDate = new Map<string, Session[]>();
   for (const session of sessions) {
     const day = byDate.get(session.date);
-    if (day) day.push(session);
-    else byDate.set(session.date, [session]);
+    if (day) {
+      day.push(session);
+    } else {
+      byDate.set(session.date, [session]);
+    }
   }
   for (const day of byDate.values()) {
     day.sort((a, b) => a.position - b.position || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
@@ -93,7 +96,9 @@ function weekView(
     const date = new Date(mondayMs + index * DAY_MS).toISOString().slice(0, 10);
     const sessions = byDate.get(date) ?? [];
     for (const session of sessions) {
-      if (session.sport === 'run') totalMeters += effectiveSession(state, session).distanceM ?? 0;
+      if (session.sport === 'run') {
+        totalMeters += effectiveSession(state, session).distanceM ?? 0;
+      }
     }
     return dayView(state, date, sessions);
   };
@@ -234,7 +239,9 @@ export function dayEditActions(
         : edit.value === null
           ? null
           : { typeId: choices.blankId, distanceM: milesToMeters(edit.value) };
-    if (!planned) return [];
+    if (!planned) {
+      return [];
+    }
     const create: ActionBody = {
       name: 'createSession',
       version: 1,
@@ -251,7 +258,9 @@ export function dayEditActions(
   }
 
   const shown = edit.field === 'typeId' ? day.typeId : edit.field === 'miles' ? day.miles : day.description;
-  if (edit.value === shown) return [];
+  if (edit.value === shown) {
+    return [];
+  }
   const fields =
     edit.field === 'typeId'
       ? { typeId: edit.value }

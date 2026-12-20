@@ -22,7 +22,9 @@ const accessEnv: Env = {
 async function generateKey(): Promise<CryptoKeyPair> {
   const params = { ...RS256, modulusLength: 2048, publicExponent: new Uint8Array([1, 0, 1]) };
   const pair = await crypto.subtle.generateKey(params, true, ['sign', 'verify']);
-  if (!('privateKey' in pair)) throw new TypeError('Expected RSA key generation to return a key pair');
+  if (!('privateKey' in pair)) {
+    throw new TypeError('Expected RSA key generation to return a key pair');
+  }
   return pair;
 }
 
@@ -71,11 +73,15 @@ beforeEach(() => {
   publishedKeys = [{ kid: 'key-1', key: signingKey.publicKey }];
   vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
     const outbound = new Request(input, init);
-    if (outbound.url !== CERTS_URL) throw new Error(`Unexpected request to ${outbound.url}`);
+    if (outbound.url !== CERTS_URL) {
+      throw new Error(`Unexpected request to ${outbound.url}`);
+    }
     const keys = await Promise.all(
       publishedKeys.map(async ({ kid, key }) => {
         const jwk = await crypto.subtle.exportKey('jwk', key);
-        if (jwk instanceof ArrayBuffer) throw new TypeError('Expected a JWK export');
+        if (jwk instanceof ArrayBuffer) {
+          throw new TypeError('Expected a JWK export');
+        }
         const { kty, n, e } = jwk;
         return { kid, kty, alg: 'RS256', use: 'sig', n, e };
       }),

@@ -93,7 +93,9 @@ export function writeChange(sql: SqlStorage, change: Change): void {
     case 'workout_type': {
       const { before, after } = change;
       if (!after) {
-        if (before) sql.exec('DELETE FROM workout_type WHERE id = ?', before.id);
+        if (before) {
+          sql.exec('DELETE FROM workout_type WHERE id = ?', before.id);
+        }
         return;
       }
       sql.exec(
@@ -114,7 +116,9 @@ export function writeChange(sql: SqlStorage, change: Change): void {
     case 'session': {
       const { before, after } = change;
       if (!after) {
-        if (before) sql.exec('DELETE FROM session WHERE id = ?', before.id);
+        if (before) {
+          sql.exec('DELETE FROM session WHERE id = ?', before.id);
+        }
         return;
       }
       sql.exec(
@@ -162,7 +166,9 @@ export function writeChange(sql: SqlStorage, change: Change): void {
     case 'note': {
       const { before, after } = change;
       if (!after) {
-        if (before) sql.exec('DELETE FROM note WHERE scope = ? AND date = ?', before.scope, before.date);
+        if (before) {
+          sql.exec('DELETE FROM note WHERE scope = ? AND date = ?', before.scope, before.date);
+        }
         return;
       }
       sql.exec(
@@ -178,6 +184,8 @@ export function writeChange(sql: SqlStorage, change: Change): void {
 
 function oneOf<const Values extends readonly string[]>(values: Values, value: string, column: string): Values[number] {
   const found = values.find((candidate) => candidate === value);
-  if (found === undefined) throw new Error(`Unexpected ${column} value ${JSON.stringify(value)}`);
+  if (found === undefined) {
+    throw new Error(`Unexpected ${column} value ${JSON.stringify(value)}`);
+  }
   return found;
 }

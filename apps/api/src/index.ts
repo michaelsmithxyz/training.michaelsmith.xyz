@@ -25,35 +25,51 @@ export default {
   async fetch(request, env) {
     const { pathname, searchParams } = new URL(request.url);
     // Static assets serve every other path; wrangler.jsonc sends only /api/* to the Worker.
-    if (!pathname.startsWith('/api/')) return new Response('Not Found', { status: 404 });
+    if (!pathname.startsWith('/api/')) {
+      return new Response('Not Found', { status: 404 });
+    }
     const path = pathname.slice('/api'.length);
     if (path === '/health') {
-      if (request.method !== 'GET') return methodNotAllowed('GET');
+      if (request.method !== 'GET') {
+        return methodNotAllowed('GET');
+      }
       return Response.json({ ok: true });
     }
 
     const auth = await authenticate(request, env);
-    if (!auth.ok) return auth.response;
+    if (!auth.ok) {
+      return auth.response;
+    }
     const log = () => env.TRAINING_LOG.get(env.TRAINING_LOG.idFromName(auth.athleteId));
     switch (path) {
       case '/health/log': {
-        if (request.method !== 'GET') return methodNotAllowed('GET');
+        if (request.method !== 'GET') {
+          return methodNotAllowed('GET');
+        }
         return Response.json({ ok: true, ...(await log().health()) });
       }
       case '/snapshot': {
-        if (request.method !== 'GET') return methodNotAllowed('GET');
+        if (request.method !== 'GET') {
+          return methodNotAllowed('GET');
+        }
         const query = SnapshotQuerySchema.safeParse(Object.fromEntries(searchParams));
-        if (!query.success) return badRequest(z.prettifyError(query.error));
+        if (!query.success) {
+          return badRequest(z.prettifyError(query.error));
+        }
         return Response.json(await log().snapshot(query.data.from, query.data.to));
       }
       case '/actions': {
         if (request.method === 'GET') {
           const query = ActionsQuerySchema.safeParse(Object.fromEntries(searchParams));
-          if (!query.success) return badRequest(z.prettifyError(query.error));
+          if (!query.success) {
+            return badRequest(z.prettifyError(query.error));
+          }
           const { since, limit = DEFAULT_ACTION_PAGE } = query.data;
           return Response.json(await log().actionsSince(since, Math.min(limit, MAX_ACTION_PAGE)));
         }
-        if (request.method !== 'POST') return methodNotAllowed('GET, POST');
+        if (request.method !== 'POST') {
+          return methodNotAllowed('GET, POST');
+        }
         let body: unknown;
         try {
           body = await request.json();
@@ -61,7 +77,9 @@ export default {
           return badRequest('The request body is not valid JSON');
         }
         const batch = ActionBatchSchema.safeParse(body);
-        if (!batch.success) return badRequest(z.prettifyError(batch.error));
+        if (!batch.success) {
+          return badRequest(z.prettifyError(batch.error));
+        }
         return Response.json({ results: await log().applyActions(batch.data.actions) });
       }
       default: {

@@ -19,7 +19,9 @@ export function formatDistance(miles: number): string {
  */
 export function parseDistance(text: string): number | null | undefined {
   const trimmed = text.trim().replace(/\s*mi$/iu, '');
-  if (trimmed === '') return null;
+  if (trimmed === '') {
+    return null;
+  }
   const miles = Number(trimmed);
   return Number.isFinite(miles) && miles >= 0 ? miles : undefined;
 }

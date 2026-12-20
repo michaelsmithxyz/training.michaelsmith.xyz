@@ -65,7 +65,9 @@ export function buildSheetImport(tabs: readonly { readonly file: string; readonl
     }
     review.push(...tab.review.map((item) => ({ file, ...item })));
     for (const name of tab.workoutTypeNames) {
-      if (!typeNames.has(workoutTypeId(name))) typeNames.set(workoutTypeId(name), name);
+      if (!typeNames.has(workoutTypeId(name))) {
+        typeNames.set(workoutTypeId(name), name);
+      }
     }
 
     const details = new Map(tab.details.map((detail) => [detailKey(detail.sessionId, detail.kind), detail]));
@@ -100,8 +102,9 @@ export function buildSheetImport(tabs: readonly { readonly file: string; readonl
 
   for (const session of sessions) {
     const typeId = session.planned?.typeId;
-    if (typeId !== undefined && typeId !== null && !typeNames.has(typeId))
+    if (typeId !== undefined && typeId !== null && !typeNames.has(typeId)) {
       typeNames.set(typeId, typeId.replaceAll('-', ' ').toUpperCase());
+    }
   }
   const workoutTypes = [...typeNames]
     .filter(([id]) => !SEEDED_TYPE_IDS.has(id))
@@ -122,7 +125,9 @@ function newSession(session: Session, details: ReadonlyMap<string, SessionDetail
   };
   for (const kind of DETAIL_KINDS) {
     const detail = details.get(detailKey(session.id, kind));
-    if (!detail) continue;
+    if (!detail) {
+      continue;
+    }
     args[kind] = {
       ...(detail.typeId !== null && { typeId: detail.typeId }),
       ...(detail.distanceM !== null && { distanceM: detail.distanceM }),

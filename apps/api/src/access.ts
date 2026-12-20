@@ -62,14 +62,20 @@ export async function authenticate(request: Request, env: Env): Promise<Authenti
   const { ACCESS_TEAM_DOMAIN: issuer, ACCESS_AUD: audience, ACCESS_ATHLETES: athletes } = config.data;
 
   const token = request.headers.get('Cf-Access-Jwt-Assertion');
-  if (token === null) return reject(401, 'Missing Cloudflare Access token');
+  if (token === null) {
+    return reject(401, 'Missing Cloudflare Access token');
+  }
 
   const claims = await verifyToken(token, new URL(issuer).origin, audience);
-  if (claims === undefined) return reject(401, 'Invalid Cloudflare Access token');
+  if (claims === undefined) {
+    return reject(401, 'Invalid Cloudflare Access token');
+  }
 
   const email = claims.email?.toLowerCase();
   const athleteId = Object.entries(athletes).find(([allowed]) => allowed.toLowerCase() === email)?.[1];
-  if (athleteId === undefined) return reject(403, 'This identity has no training log');
+  if (athleteId === undefined) {
+    return reject(403, 'This identity has no training log');
+  }
   return { ok: true, athleteId };
 }
 
@@ -90,24 +96,36 @@ async function verifyToken(
   const header = HeaderSchema.safeParse(decodeJson(encodedHeader));
   const claims = ClaimsSchema.safeParse(decodeJson(encodedClaims));
   const signature = decodeBase64Url(encodedSignature);
-  if (!header.success || !claims.success || signature === undefined) return undefined;
+  if (!header.success || !claims.success || signature === undefined) {
+    return undefined;
+  }
 
   const key = await signingKey(issuer, header.data.kid);
-  if (key === undefined) return undefined;
+  if (key === undefined) {
+    return undefined;
+  }
   const signed = new TextEncoder().encode(`${encodedHeader}.${encodedClaims}`);
-  if (!(await crypto.subtle.verify(RS256, key, signature, signed))) return undefined;
+  if (!(await crypto.subtle.verify(RS256, key, signature, signed))) {
+    return undefined;
+  }
 
   const { iss, aud, exp, nbf } = claims.data;
   const now = Date.now() / 1000;
   const audiences = typeof aud === 'string' ? [aud] : aud;
-  if (iss !== issuer || !audiences.includes(audience)) return undefined;
-  if (exp + CLOCK_TOLERANCE_S <= now || (nbf !== undefined && nbf - CLOCK_TOLERANCE_S > now)) return undefined;
+  if (iss !== issuer || !audiences.includes(audience)) {
+    return undefined;
+  }
+  if (exp + CLOCK_TOLERANCE_S <= now || (nbf !== undefined && nbf - CLOCK_TOLERANCE_S > now)) {
+    return undefined;
+  }
   return claims.data;
 }
 
 function decodeJson(segment: string): unknown {
   const bytes = decodeBase64Url(segment);
-  if (bytes === undefined) return undefined;
+  if (bytes === undefined) {
+    return undefined;
+  }
   try {
     return JSON.parse(new TextDecoder().decode(bytes));
   } catch {
@@ -136,7 +154,9 @@ async function signingKey(issuer: string, kid: string): Promise<CryptoKey | unde
   const cached = keySets.get(issuer);
   const age = cached === undefined ? Infinity : Date.now() - cached.fetchedAt;
   const known = cached?.keys.has(kid) === true;
-  if (age <= JWKS_MAX_AGE_MS && (known || age <= JWKS_MIN_REFETCH_MS)) return cached?.keys.get(kid);
+  if (age <= JWKS_MAX_AGE_MS && (known || age <= JWKS_MIN_REFETCH_MS)) {
+    return cached?.keys.get(kid);
+  }
   try {
     const fetched = await fetchKeySet(issuer);
     keySets.set(issuer, fetched);
@@ -149,7 +169,9 @@ async function signingKey(issuer: string, kid: string): Promise<CryptoKey | unde
 
 async function fetchKeySet(issuer: string): Promise<KeySet> {
   const response = await fetch(`${issuer}/cdn-cgi/access/certs`);
-  if (!response.ok) throw new Error(`The certs endpoint answered ${response.status}`);
+  if (!response.ok) {
+    throw new Error(`The certs endpoint answered ${response.status}`);
+  }
   const jwks = JwksSchema.parse(await response.json());
   const entries = await Promise.all(
     jwks.keys.flatMap(({ kid, kty, n, e }) =>

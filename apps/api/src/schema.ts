@@ -107,7 +107,9 @@ export function migrate(storage: DurableObjectStorage): void {
   }
   for (const [index, ddl] of MIGRATIONS.entries()) {
     const version = index + 1;
-    if (version <= current) continue;
+    if (version <= current) {
+      continue;
+    }
     storage.transactionSync(() => {
       sql.exec(ddl);
       sql.exec('INSERT INTO schema_migration (version, applied_at) VALUES (?, ?)', version, new Date().toISOString());

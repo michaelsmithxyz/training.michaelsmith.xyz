@@ -45,7 +45,9 @@ async function pullAll(athlete: string, since: number, limit: number): Promise<L
   const page = ActionPageSchema.parse(await response.json());
   expect(page.actions.length).toBeLessThanOrEqual(limit);
   const last = page.actions.at(-1);
-  if (!page.hasMore || !last) return page.actions;
+  if (!page.hasMore || !last) {
+    return page.actions;
+  }
   return [...page.actions, ...(await pullAll(athlete, last.seq, limit))];
 }
 

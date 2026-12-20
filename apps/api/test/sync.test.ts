@@ -27,7 +27,9 @@ async function call(athlete: string, path: string, init?: RequestInit<IncomingRe
   if (response.status === 400) {
     throw new TransportError('invalid', (await response.json<{ error: string }>()).error);
   }
-  if (!response.ok) throw new Error(`${path} failed with ${response.status}: ${await response.text()}`);
+  if (!response.ok) {
+    throw new Error(`${path} failed with ${response.status}: ${await response.text()}`);
+  }
   return response.json<unknown>();
 }
 
@@ -173,7 +175,9 @@ describe('SyncEngine against the Worker', () => {
       postActions: async (actions) => {
         const body = ActionResultsSchema.parse(await real.postActions(actions));
         results.push(...body.results.map((result) => result.status));
-        if (loseResponse) throw new Error('The connection dropped');
+        if (loseResponse) {
+          throw new Error('The connection dropped');
+        }
         return body;
       },
     });
@@ -202,7 +206,9 @@ describe('SyncEngine against the Worker', () => {
       pullActions: async (since) => {
         const page = ActionPageSchema.parse(await real.pullActions(since));
         for (const { action } of page.actions) {
-          if (action.name === 'setNote' && action.args.scope === 'week') Object.assign(action, { version: 2 });
+          if (action.name === 'setNote' && action.args.scope === 'week') {
+            Object.assign(action, { version: 2 });
+          }
         }
         return page;
       },
@@ -307,7 +313,9 @@ describe('SyncEngine with a store', () => {
     );
     await before.sync();
     const edits = [createRun('run', '2026-12-14', 0, 6), setMiles('run', 8)];
-    for (const edit of edits) before.dispatch([edit]);
+    for (const edit of edits) {
+      before.dispatch([edit]);
+    }
     await before.sync();
     expect(before.getView()).toMatchObject({ status: 'offline', pending: 2 });
 

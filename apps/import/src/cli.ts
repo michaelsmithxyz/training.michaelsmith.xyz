@@ -79,7 +79,9 @@ async function main(): Promise<number> {
   const parsed = parseAction(action);
   if (!parsed.success) {
     console.error('\nThe import is not a valid importSheet action:');
-    for (const issue of parsed.error.issues) console.error(`  ${issue.path.join('.')}: ${issue.message}`);
+    for (const issue of parsed.error.issues) {
+      console.error(`  ${issue.path.join('.')}: ${issue.message}`);
+    }
     return 1;
   }
   if (!values.post || values.api === undefined) {

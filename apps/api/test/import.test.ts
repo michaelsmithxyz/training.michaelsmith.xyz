@@ -101,7 +101,9 @@ describe('importSheet', () => {
           source: 'sheet',
         },
       });
-      if (day % 7 === 0) notes.push({ scope: 'week', date, body: `Week starting ${date}` });
+      if (day % 7 === 0) {
+        notes.push({ scope: 'week', date, body: `Week starting ${date}` });
+      }
     }
     const args = { workoutTypes: [{ id: 'hill-reps', name: 'HILL REPS', sortOrder: 11 }], sessions, notes };
 

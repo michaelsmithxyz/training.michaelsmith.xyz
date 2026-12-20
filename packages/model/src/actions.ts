@@ -201,7 +201,9 @@ function addSession(
   details: Map<DetailKey, SessionDetail>,
   args: ActionArgs<'createSession'>,
 ): void {
-  if (sessions.has(args.id)) throw new ApplyError(`Session ${args.id} already exists`);
+  if (sessions.has(args.id)) {
+    throw new ApplyError(`Session ${args.id} already exists`);
+  }
   sessions.set(args.id, {
     id: args.id,
     date: args.date,
@@ -212,7 +214,9 @@ function addSession(
   });
   for (const kind of DETAIL_KINDS) {
     const fields = args[kind];
-    if (fields) details.set(detailKey(args.id, kind), patchRow(emptyDetail(args.id, kind), fields).next);
+    if (fields) {
+      details.set(detailKey(args.id, kind), patchRow(emptyDetail(args.id, kind), fields).next);
+    }
   }
 }
 
@@ -243,7 +247,9 @@ function deleteDetail(state: TrainingState, args: ActionArgs<'deleteDetail'>): A
   const { sessionId, kind } = args;
   const key = detailKey(sessionId, kind);
   const existing = state.details.get(key);
-  if (!existing) throw new ApplyError(`Session ${sessionId} has no ${kind} detail`);
+  if (!existing) {
+    throw new ApplyError(`Session ${sessionId} has no ${kind} detail`);
+  }
   const details = new Map(state.details);
   details.delete(key);
   return {
@@ -264,7 +270,9 @@ function deleteSession(state: TrainingState, args: ActionArgs<'deleteSession'>):
   const restore: Pick<ActionArgs<'createSession'>, DetailKind> = {};
   for (const kind of DETAIL_KINDS) {
     const detail = details.get(detailKey(args.id, kind));
-    if (!detail) continue;
+    if (!detail) {
+      continue;
+    }
     details.delete(detailKey(args.id, kind));
     restore[kind] = detailFields(detail);
   }
@@ -300,7 +308,9 @@ function moveSession(state: TrainingState, args: ActionArgs<'moveSession'>): App
   let date: string;
   let targetDay: Session[];
   if ('after' in target) {
-    if (target.after === id) throw new ApplyError(`Session ${id} cannot move after itself`);
+    if (target.after === id) {
+      throw new ApplyError(`Session ${id} cannot move after itself`);
+    }
     const anchor = requireSession(state, target.after);
     date = anchor.date;
     targetDay = sessionsOn(state, date).filter((other) => other !== session);
@@ -350,8 +360,11 @@ function setNote(state: TrainingState, args: ActionArgs<'setNote'>): Applied {
   const key = noteKey(scope, date);
   const previousBody = state.notes.get(key)?.body ?? '';
   const notes = new Map(state.notes);
-  if (body === '') notes.delete(key);
-  else if (body !== previousBody) notes.set(key, { scope, date, body });
+  if (body === '') {
+    notes.delete(key);
+  } else if (body !== previousBody) {
+    notes.set(key, { scope, date, body });
+  }
   return {
     state: { ...state, notes },
     inverse: { name: 'setNote', version: 1, args: { scope, date, body: previousBody } },
@@ -395,7 +408,9 @@ function upsertWorkoutType(state: TrainingState, args: ActionArgs<'upsertWorkout
 
 function deleteWorkoutType(state: TrainingState, args: ActionArgs<'deleteWorkoutType'>): Applied {
   const existing = state.workoutTypes.get(args.id);
-  if (!existing) throw new ApplyError(`Workout type ${args.id} does not exist`);
+  if (!existing) {
+    throw new ApplyError(`Workout type ${args.id} does not exist`);
+  }
   for (const detail of state.details.values()) {
     if (detail.typeId === args.id) {
       throw new ApplyError(`Workout type ${args.id} is used by session ${detail.sessionId}`);
@@ -420,9 +435,13 @@ function importSheet(state: TrainingState, args: ActionArgs<'importSheet'>): App
   }
   const workoutTypes = new Map(state.workoutTypes);
   for (const type of args.workoutTypes) {
-    if (workoutTypes.has(type.id)) throw new ApplyError(`Workout type ${type.id} already exists`);
+    if (workoutTypes.has(type.id)) {
+      throw new ApplyError(`Workout type ${type.id} already exists`);
+    }
     for (const other of workoutTypes.values()) {
-      if (other.name === type.name) throw new ApplyError(`Workout type ${other.id} is already named ${type.name}`);
+      if (other.name === type.name) {
+        throw new ApplyError(`Workout type ${other.id} is already named ${type.name}`);
+      }
     }
     workoutTypes.set(type.id, {
       id: type.id,
@@ -435,11 +454,15 @@ function importSheet(state: TrainingState, args: ActionArgs<'importSheet'>): App
   }
   const sessions = new Map<string, Session>();
   const details = new Map<DetailKey, SessionDetail>();
-  for (const session of args.sessions) addSession(sessions, details, session);
+  for (const session of args.sessions) {
+    addSession(sessions, details, session);
+  }
   const notes = new Map<NoteKey, Note>();
   for (const note of args.notes) {
     const key = noteKey(note.scope, note.date);
-    if (notes.has(key)) throw new ApplyError(`The import has two ${note.scope} notes on ${note.date}`);
+    if (notes.has(key)) {
+      throw new ApplyError(`The import has two ${note.scope} notes on ${note.date}`);
+    }
     notes.set(key, note);
   }
   return { state: { workoutTypes, sessions, details, notes }, inverse: null };
@@ -447,7 +470,9 @@ function importSheet(state: TrainingState, args: ActionArgs<'importSheet'>): App
 
 function requireSession(state: TrainingState, id: string): Session {
   const session = state.sessions.get(id);
-  if (!session) throw new ApplyError(`Session ${id} does not exist`);
+  if (!session) {
+    throw new ApplyError(`Session ${id} does not exist`);
+  }
   return session;
 }
 
@@ -488,7 +513,9 @@ function patchRow<Row extends object, Key extends keyof Row>(
   let changed = false;
   for (const key in fields) {
     const value = fields[key];
-    if (value === undefined || Object.is(value, row[key])) continue;
+    if (value === undefined || Object.is(value, row[key])) {
+      continue;
+    }
     previous[key] = row[key];
     next[key] = value;
     changed = true;

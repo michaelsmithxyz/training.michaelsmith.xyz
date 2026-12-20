@@ -268,7 +268,9 @@ const week: TrainingState = {
 /** Lists each day's session ids in position order, failing if a day's positions aren't 0..n-1. */
 function dayOrders(state: TrainingState): Record<string, string[]> {
   const days: Record<string, Session[]> = {};
-  for (const row of state.sessions.values()) (days[row.date] ??= []).push(row);
+  for (const row of state.sessions.values()) {
+    (days[row.date] ??= []).push(row);
+  }
   const orders: Record<string, string[]> = {};
   for (const [date, rows] of Object.entries(days)) {
     const ordered = rows.toSorted((a, b) => a.position - b.position);

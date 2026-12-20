@@ -19,13 +19,19 @@ function App() {
 engine.start();
 // Sends pending edits and pulls edits made on other devices as soon as the page is back in use or the
 // network returns, without waiting out a retry delay.
-for (const event of ['focus', 'online'] as const) window.addEventListener(event, () => void engine.sync());
+for (const event of ['focus', 'online'] as const) {
+  window.addEventListener(event, () => void engine.sync());
+}
 document.addEventListener('visibilitychange', () => {
-  if (document.visibilityState === 'visible') void engine.sync();
+  if (document.visibilityState === 'visible') {
+    void engine.sync();
+  }
 });
 
 const container = document.getElementById('root');
-if (!container) throw new Error('index.html is missing the #root element');
+if (!container) {
+  throw new Error('index.html is missing the #root element');
+}
 createRoot(container).render(
   <StrictMode>
     <App />

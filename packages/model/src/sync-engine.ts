@@ -159,14 +159,18 @@ export class SyncEngine {
         try {
           ({ state } = apply(state, parsed.data));
         } catch (error) {
-          if (!(error instanceof ApplyError)) throw error;
+          if (!(error instanceof ApplyError)) {
+            throw error;
+          }
           this.#discard([{ kind: 'conflict', action, reason: error.message }]);
           return;
         }
       }
       accepted.push(parsed.data);
     }
-    if (accepted.length === 0) return;
+    if (accepted.length === 0) {
+      return;
+    }
     this.#outbox.push(...accepted);
     // The edit is lost if the page closes before this write commits and before the sync below sends it.
     this.#persist(false);
@@ -184,7 +188,9 @@ export class SyncEngine {
     this.#running ??= this.#run().finally(() => {
       this.#running = null;
       // A call that arrived after the last pass checked for more work still needs its own pass.
-      if (this.#again) void this.sync();
+      if (this.#again) {
+        void this.sync();
+      }
     });
     return this.#running;
   };
@@ -205,7 +211,9 @@ export class SyncEngine {
   }
 
   readonly clearProblems = (): void => {
-    if (this.#view.problems.length > 0) this.#update({ problems: [] });
+    if (this.#view.problems.length > 0) {
+      this.#update({ problems: [] });
+    }
   };
 
   async #run(): Promise<void> {
@@ -235,7 +243,9 @@ export class SyncEngine {
   }
 
   async #syncOnce(): Promise<void> {
-    if (!this.#restored) await this.#restore();
+    if (!this.#restored) {
+      await this.#restore();
+    }
     if (!this.#confirmed) {
       // Sending before loading the snapshot means the snapshot's seq covers every acknowledged edit, so
       // the rebase drops restored edits the server had already applied instead of replaying them twice.
@@ -250,7 +260,9 @@ export class SyncEngine {
       // oxlint-disable-next-line no-await-in-loop -- later batches are rebased on what this pull brings.
       await this.#pull();
     }
-    if (!sent) await this.#pull();
+    if (!sent) {
+      await this.#pull();
+    }
   }
 
   /**
@@ -271,7 +283,9 @@ export class SyncEngine {
     try {
       response = await this.#transport.postActions(batch);
     } catch (error) {
-      if (!(error instanceof TransportError && error.kind === 'invalid')) throw error;
+      if (!(error instanceof TransportError && error.kind === 'invalid')) {
+        throw error;
+      }
       if (batch.length > 1) {
         this.#isolating = true;
       } else {
@@ -281,13 +295,20 @@ export class SyncEngine {
       return true;
     }
     const { results } = ActionResultsSchema.parse(response);
-    if (results.length === 0) throw new Error('The server handled none of the posted actions');
+    if (results.length === 0) {
+      throw new Error('The server handled none of the posted actions');
+    }
     const rejected = new Map<string, string>();
     for (const result of results) {
-      if (result.status === 'rejected') rejected.set(result.id, result.reason);
-      else this.#acked.set(result.id, result.seq);
+      if (result.status === 'rejected') {
+        rejected.set(result.id, result.reason);
+      } else {
+        this.#acked.set(result.id, result.seq);
+      }
     }
-    if (rejected.size > 0) this.#dropRejected(rejected);
+    if (rejected.size > 0) {
+      this.#dropRejected(rejected);
+    }
     return true;
   }
 
@@ -310,7 +331,9 @@ export class SyncEngine {
    * the optimistic state shows before any request; otherwise the sync loads a snapshot.
    */
   async #restore(): Promise<void> {
-    if (!this.#store) throw new Error('Restored without a store');
+    if (!this.#store) {
+      throw new Error('Restored without a store');
+    }
     const records = await this.#store.load().catch((error: unknown) => {
       console.error('Could not load the stored sync state', error);
       return { confirmed: undefined, outboxes: [] };
@@ -325,7 +348,9 @@ export class SyncEngine {
       .flat();
     const seen = new Set<string>();
     this.#outbox = [...stored, ...this.#outbox].filter((action) => {
-      if (seen.has(action.id)) return false;
+      if (seen.has(action.id)) {
+        return false;
+      }
       seen.add(action.id);
       return true;
     });
@@ -345,13 +370,17 @@ export class SyncEngine {
 
   /** Pulls every action after the confirmed seq and rebases on them, or reloads a snapshot if replay fails. */
   async #pull(): Promise<void> {
-    if (!this.#confirmed) throw new Error('Pulled before loading a snapshot');
+    if (!this.#confirmed) {
+      throw new Error('Pulled before loading a snapshot');
+    }
     let { state, seq } = this.#confirmed;
     const pulled: Action[] = [];
     for (;;) {
       // oxlint-disable-next-line no-await-in-loop -- each page starts after the previous page's last seq.
       const page = ActionPageSchema.safeParse(await this.#transport.pullActions(seq));
-      if (!page.success) return this.#reload();
+      if (!page.success) {
+        return this.#reload();
+      }
       try {
         for (const logged of page.data.actions) {
           ({ state } = apply(state, logged.action));
@@ -361,7 +390,9 @@ export class SyncEngine {
       } catch {
         return this.#reload();
       }
-      if (!page.data.hasMore || page.data.actions.length === 0) break;
+      if (!page.data.hasMore || page.data.actions.length === 0) {
+        break;
+      }
     }
     this.#rebase({ state, seq }, pulled);
   }
@@ -382,7 +413,11 @@ export class SyncEngine {
     const included = (action: Action) =>
       pulledIds.has(action.id) || (this.#acked.get(action.id) ?? Infinity) <= confirmed.seq;
     const remaining = this.#outbox.filter((action) => !included(action));
-    for (const action of this.#outbox) if (included(action)) this.#acked.delete(action.id);
+    for (const action of this.#outbox) {
+      if (included(action)) {
+        this.#acked.delete(action.id);
+      }
+    }
     const confirmedChanged = confirmed.state !== this.#confirmed?.state;
     const unchanged =
       !this.#stale &&
@@ -393,7 +428,9 @@ export class SyncEngine {
     this.#outbox = remaining;
     if (unchanged) {
       // Here the outbox changed exactly when the confirmed state did, by the pulled actions.
-      if (confirmedChanged) this.#persist(true);
+      if (confirmedChanged) {
+        this.#persist(true);
+      }
       this.#update({ pending: remaining.length });
       return;
     }
@@ -404,7 +441,9 @@ export class SyncEngine {
       try {
         ({ state } = apply(state, action));
       } catch (error) {
-        if (!(error instanceof ApplyError)) throw error;
+        if (!(error instanceof ApplyError)) {
+          throw error;
+        }
         conflicts.push({ kind: 'conflict', action, reason: error.message });
       }
     }
@@ -420,7 +459,9 @@ export class SyncEngine {
 
   /** Saves the outbox, and the confirmed state too when `confirmedChanged`, if the engine has a store. */
   #persist(confirmedChanged: boolean): void {
-    if (!this.#store || !this.#restored) return;
+    if (!this.#store || !this.#restored) {
+      return;
+    }
     const outbox = { format: STORE_FORMAT, actions: [...this.#outbox] };
     const records: SyncRecords =
       confirmedChanged && this.#confirmed
@@ -453,6 +494,8 @@ export class SyncEngine {
       return;
     }
     this.#view = view;
-    for (const listener of this.#listeners) listener();
+    for (const listener of this.#listeners) {
+      listener();
+    }
   }
 }

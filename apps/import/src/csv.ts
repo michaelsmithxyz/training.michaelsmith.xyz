@@ -16,8 +16,11 @@ export function parseCsv(text: string): string[][] {
         i += 2;
         continue;
       }
-      if (char === '"') quoted = false;
-      else field += char;
+      if (char === '"') {
+        quoted = false;
+      } else {
+        field += char;
+      }
       i += 1;
       continue;
     }
@@ -31,13 +34,17 @@ export function parseCsv(text: string): string[][] {
       rows.push(row);
       row = [];
       field = '';
-      if (char === '\r') i += 1;
+      if (char === '\r') {
+        i += 1;
+      }
     } else {
       field += char;
     }
     i += 1;
   }
-  if (quoted) throw new Error('CSV ends inside a quoted field');
+  if (quoted) {
+    throw new Error('CSV ends inside a quoted field');
+  }
   if (field !== '' || row.length > 0) {
     row.push(field);
     rows.push(row);

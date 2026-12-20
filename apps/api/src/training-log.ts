@@ -56,7 +56,9 @@ export class TrainingLog extends DurableObject<Env> {
     for (const action of actions) {
       const result = applyAction(this.ctx.storage, action);
       results.push(result);
-      if (result.status === 'rejected') break;
+      if (result.status === 'rejected') {
+        break;
+      }
     }
     return results;
   }
@@ -123,11 +125,15 @@ function applyAction(storage: DurableObjectStorage, action: Action): ActionResul
   try {
     return storage.transactionSync((): ActionResult => {
       const logged = sql.exec<{ seq: number }>('SELECT seq FROM action_log WHERE id = ?', id).toArray()[0];
-      if (logged) return { id, status: 'duplicate', seq: logged.seq };
+      if (logged) {
+        return { id, status: 'duplicate', seq: logged.seq };
+      }
 
       const before = loadAffectedRows(sql, action);
       const { state, inverse } = apply(before, action);
-      for (const change of diff(before, state)) writeChange(sql, change);
+      for (const change of diff(before, state)) {
+        writeChange(sql, change);
+      }
       const { seq } = sql
         .exec<{ seq: number }>(
           `INSERT INTO action_log (id, name, version, args_json, inverse_json, created_at, applied_at)
