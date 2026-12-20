@@ -85,6 +85,26 @@ describe('importSheet', () => {
     });
   });
 
+  it('imports again after the log is reset, continuing the seq so clients pull the new import', async () => {
+    const sheet = buildSheetImport([{ file: '2026-weeks-1-13.csv', csv: spring }]);
+    const extraType = { id: 'hill-reps', name: 'HILL REPS', sortOrder: 11 };
+    const empty = await snapshot('reset', '2025-12-29', '2026-04-05');
+    expect(await post('reset', importAction('import-1', { ...sheet.args, workoutTypes: [extraType] }))).toMatchObject({
+      status: 'applied',
+      seq: 1,
+    });
+
+    const reset = await request('reset', '/api/log', { method: 'DELETE' });
+    expect(reset.status).toBe(204);
+    expect(await snapshot('reset', '2025-12-29', '2026-04-05')).toEqual(empty);
+
+    const again = importAction('import-2', { ...sheet.args, workoutTypes: [extraType] });
+    expect(await post('reset', again)).toEqual({ id: 'import-2', status: 'applied', seq: 2 });
+    const after = await snapshot('reset', '2025-12-29', '2026-04-05');
+    expect(stateFromSnapshot(after)).toEqual(apply(stateFromSnapshot(empty), again).state);
+    expect(after.seq).toBe(2);
+  });
+
   it('applies six years of daily sessions as one action, creating its workout type first', async () => {
     const sessions: ActionArgs<'importSheet'>['sessions'] = [];
     const notes: ActionArgs<'importSheet'>['notes'] = [];

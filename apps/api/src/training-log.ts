@@ -47,6 +47,23 @@ export class TrainingLog extends DurableObject<Env> {
   }
 
   /**
+   * Deletes every session, note, logged action, and added workout type, leaving the log as a new one
+   * starting with the default workout types. Later actions still get higher seqs than any action logged
+   * before the reset, so clients that pull from an older seq receive them.
+   */
+  async reset(): Promise<void> {
+    const { storage } = this.ctx;
+    const lastSeq = storage.sql
+      .exec<{ seq: number }>("SELECT seq FROM sqlite_sequence WHERE name = 'action_log'")
+      .toArray()[0]?.seq;
+    await storage.deleteAll();
+    migrate(storage);
+    if (lastSeq !== undefined) {
+      storage.sql.exec("INSERT INTO sqlite_sequence (name, seq) VALUES ('action_log', ?)", lastSeq);
+    }
+  }
+
+  /**
    * Applies validated actions in order, each in its own transaction, and returns one result per
    * action handled. Stops at the first rejected action: earlier actions stay applied, and the
    * results end with the rejection, so actions after it are neither applied nor reported.

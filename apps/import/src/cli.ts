@@ -13,7 +13,7 @@ import {
 
 import { buildSheetImport, type SheetImport } from './sheet-import.ts';
 
-const HELP = `Usage: node apps/import/src/cli.ts <folder> [--post --api <url> [--token <token>]]
+const HELP = `Usage: node apps/import/src/cli.ts <folder> [--post [--replace] --api <url> [--token <token>]]
 
 Parses every .csv year tab export in <folder> (one file per tab), merges them, and prints the cells to
 review and the totals for each year. Nothing is sent unless --post is given.
@@ -21,6 +21,8 @@ review and the totals for each year. Nothing is sent unless --post is given.
 Options:
   --post         Send the import to the API as one importSheet action. The log must have no sessions
                  or notes yet.
+  --replace      With --post, first delete every session, note, logged action, and added workout
+                 type in the log, then import.
   --api <url>    The API's base URL, such as https://training.example.com.
   --token <jwt>  A Cloudflare Access token for the API, sent as cf-access-token. Defaults to
                  $CF_ACCESS_TOKEN. Get one with: cloudflared access login <url>, then
@@ -33,6 +35,7 @@ async function main(): Promise<number> {
     allowPositionals: true,
     options: {
       post: { type: 'boolean', default: false },
+      replace: { type: 'boolean', default: false },
       api: { type: 'string' },
       token: { type: 'string' },
       help: { type: 'boolean', short: 'h', default: false },
@@ -45,6 +48,10 @@ async function main(): Promise<number> {
   }
   if (values.post && values.api === undefined) {
     process.stderr.write('--post requires --api <url>\n');
+    return 2;
+  }
+  if (values.replace && !values.post) {
+    process.stderr.write('--replace requires --post\n');
     return 2;
   }
 
@@ -88,7 +95,24 @@ async function main(): Promise<number> {
     console.log('\nDry run: nothing was sent. Add --post --api <url> to import.');
     return 0;
   }
-  return post(new URL('/api/actions', values.api), body, values.token ?? process.env['CF_ACCESS_TOKEN']);
+  const token = values.token ?? process.env['CF_ACCESS_TOKEN'];
+  if (values.replace && !(await resetLog(new URL('/api/log', values.api), token))) {
+    return 1;
+  }
+  return post(new URL('/api/actions', values.api), body, token);
+}
+
+async function resetLog(url: URL, token: string | undefined): Promise<boolean> {
+  console.log(`\nClearing the log at ${url.href}`);
+  const response = await fetch(url, {
+    method: 'DELETE',
+    headers: token === undefined ? {} : { 'cf-access-token': token },
+  });
+  if (!response.ok) {
+    console.error(`The API responded ${response.status}: ${await response.text()}`);
+    return false;
+  }
+  return true;
 }
 
 function printReview({ review }: SheetImport): void {

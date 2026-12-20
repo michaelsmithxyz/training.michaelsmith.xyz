@@ -48,6 +48,13 @@ export default {
         }
         return Response.json({ ok: true, ...(await log().health()) });
       }
+      case '/log': {
+        if (request.method !== 'DELETE') {
+          return methodNotAllowed('DELETE');
+        }
+        await log().reset();
+        return new Response(null, { status: 204 });
+      }
       case '/snapshot': {
         if (request.method !== 'GET') {
           return methodNotAllowed('GET');

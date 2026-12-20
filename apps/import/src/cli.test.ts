@@ -29,15 +29,32 @@ test('a dry run prints the review list by kind and the totals per year, and send
   assert.match(stdout, /Dry run: nothing was sent/u);
 });
 
-test('posting sends one importSheet action with the Access token and reports the result', async () => {
-  const requests: { url: string | undefined; token: string | string[] | undefined; body: string }[] = [];
+type ApiRequest = {
+  method: string | undefined;
+  url: string | undefined;
+  token: string | string[] | undefined;
+  body: string;
+};
+
+/**
+ * Starts a fake API on a free port that records every request, answers DELETE with 204, and answers
+ * anything else as an applied action with seq 4. Resolves with its base URL, the recorded requests, and
+ * a function that stops it.
+ */
+async function startApi() {
+  const requests: ApiRequest[] = [];
   const server = createServer((request, response) => {
     let body = '';
     request.on('data', (chunk: Buffer) => {
       body += chunk.toString();
     });
     request.on('end', () => {
-      requests.push({ url: request.url, token: request.headers['cf-access-token'], body });
+      requests.push({ method: request.method, url: request.url, token: request.headers['cf-access-token'], body });
+      if (request.method === 'DELETE') {
+        response.statusCode = 204;
+        response.end();
+        return;
+      }
       response.setHeader('Content-Type', 'application/json');
       response.end(JSON.stringify({ results: [{ id: 'import', status: 'applied', seq: 4 }] }));
     });
@@ -45,18 +62,21 @@ test('posting sends one importSheet action with the Access token and reports the
   await new Promise<void>((resolve) => {
     server.listen(0, '127.0.0.1', resolve);
   });
+  const address = server.address();
+  assert.ok(address !== null && typeof address === 'object', 'the server listens on a TCP port');
+  return { url: `http://127.0.0.1:${address.port}`, requests, close: () => server.close() };
+}
+
+test('posting sends one importSheet action with the Access token and reports the result', async () => {
+  const api = await startApi();
   try {
-    const address = server.address();
-    assert.ok(address !== null && typeof address === 'object', 'the server listens on a TCP port');
-    const { port } = address;
-    const { code, stdout } = await run([fixtures, '--post', '--api', `http://127.0.0.1:${port}`], {
-      CF_ACCESS_TOKEN: 'token-1',
-    });
+    const { code, stdout } = await run([fixtures, '--post', '--api', api.url], { CF_ACCESS_TOKEN: 'token-1' });
 
     assert.equal(code, 0);
     assert.match(stdout, /Imported as action 4/u);
-    assert.equal(requests.length, 1);
-    const [sent] = requests;
+    assert.equal(api.requests.length, 1);
+    const [sent] = api.requests;
+    assert.equal(sent?.method, 'POST');
     assert.equal(sent?.url, '/api/actions');
     assert.equal(sent?.token, 'token-1');
     const batch: unknown = JSON.parse(sent?.body ?? '');
@@ -67,7 +87,26 @@ test('posting sends one importSheet action with the Access token and reports the
     assert.ok(action.success && action.data.name === 'importSheet');
     assert.equal(action.data.args.sessions.length, 103);
   } finally {
-    server.close();
+    api.close();
+  }
+});
+
+test('posting with --replace clears the log before sending the import', async () => {
+  const api = await startApi();
+  try {
+    const { code, stdout } = await run([fixtures, '--post', '--replace', '--api', api.url, '--token', 'token-2']);
+
+    assert.equal(code, 0);
+    assert.match(stdout, /Imported as action 4/u);
+    assert.deepEqual(
+      api.requests.map(({ method, url, token }) => ({ method, url, token })),
+      [
+        { method: 'DELETE', url: '/api/log', token: 'token-2' },
+        { method: 'POST', url: '/api/actions', token: 'token-2' },
+      ],
+    );
+  } finally {
+    api.close();
   }
 });
 
