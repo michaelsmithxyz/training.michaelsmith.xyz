@@ -149,6 +149,7 @@ export function IconButton({ label, onClick, disabled = false, expanded, childre
 /** Inline stroke icons, sized by the surrounding text. */
 export const icons = {
   close: <path d="M6 6l12 12M18 6L6 18" />,
+  add: <path d="M12 5v14M5 12h14" />,
   up: <path d="M6 15l6-6 6 6" />,
   down: <path d="M6 9l6 6 6-6" />,
   back: <path d="M15 6l-6 6 6 6" />,

@@ -273,6 +273,7 @@ export function TrainingCalendar({ state, dispatch }: TrainingCalendarProps) {
 
   return (
     <div {...stylex.props(styles.root, phone && styles.phoneRoot)}>
+      {phone && <div aria-hidden="true" {...stylex.props(styles.edgeColor)} />}
       {!showList && (
         <div {...stylex.props(styles.toolbar)}>
           <div {...stylex.props(styles.tabs)} role="tablist" aria-label="Year">
@@ -440,7 +441,7 @@ export function TrainingCalendar({ state, dispatch }: TrainingCalendarProps) {
             {...stylex.props(styles.tabBarButton, phoneView === 'week' && styles.tabBarSelected)}
             onClick={() => {
               setPhoneView('week');
-              setListReveal({ date: focus.date });
+              setListReveal({ date: phoneView === 'week' ? today : focus.date });
             }}
           >
             <TabIcon d="M8 6h12M8 12h12M8 18h12M4 6h.01M4 12h.01M4 18h.01" />
@@ -1155,10 +1156,14 @@ const styles = stylex.create({
     zIndex: 5,
     boxSizing: 'border-box',
     width: { default: PANEL_WIDTH, [NARROW]: 'auto' },
-    maxHeight: { default: null, [NARROW]: 'calc(var(--viewport-height, 100dvh) - 2.5rem)' },
+    maxHeight: {
+      default: null,
+      [NARROW]: 'calc(var(--viewport-height, 100dvh) - 2.5rem - env(safe-area-inset-top))',
+    },
     overflowY: 'auto',
     overscrollBehavior: 'contain',
-    paddingBottom: { default: null, [NARROW]: 'env(safe-area-inset-bottom)' },
+    // The body's own bottom padding covers part of the home indicator's inset.
+    paddingBottom: { default: null, [NARROW]: 'max(0px, env(safe-area-inset-bottom) - 0.75rem)' },
     borderWidth: 0,
     borderStyle: 'solid',
     borderColor: '#c4c7c5',
@@ -1173,13 +1178,38 @@ const styles = stylex.create({
   backdrop: { position: 'fixed', inset: 0, zIndex: 5, backgroundColor: 'rgba(0, 0, 0, 0.32)' },
   // On a phone the content scrolls in its own box between the toolbar and the tab bar, so a grid wider
   // than the screen can't widen the page and carry the tab bar off screen.
-  phoneRoot: { display: 'flex', flexDirection: 'column', height: '100dvh' },
+  // The page extends under the status bar and the screen's rounded corners, so the padding keeps content in
+  // the area the phone leaves clear.
+  // iOS blurs the top of the page under the status bar unless the point 4px below the top center lands on a fixed,
+  // full-width box more than 10px tall, whose background color it then uses for the status bar instead. A box that
+  // size reports its declared color without painting it, so clipping the background to the strip's (absent) text
+  // keeps the strip invisible.
+  edgeColor: {
+    position: 'fixed',
+    top: 0,
+    right: 0,
+    left: 0,
+    zIndex: 4,
+    height: '11px',
+    pointerEvents: 'none',
+    backgroundColor: '#f8f9fa',
+    WebkitBackgroundClip: 'text',
+    backgroundClip: 'text',
+  },
+  phoneRoot: {
+    boxSizing: 'border-box',
+    display: 'flex',
+    flexDirection: 'column',
+    height: '100dvh',
+    paddingTop: 'env(safe-area-inset-top)',
+    paddingInline: 'env(safe-area-inset-left) env(safe-area-inset-right)',
+  },
   // Top-aligned so the grid is as tall as its rows, which keeps its sticky header pinned all the way down.
   phoneBody: { flexGrow: 1, alignItems: 'flex-start', minHeight: 0, overflow: 'auto', overscrollBehavior: 'contain' },
   tabBar: {
     flexShrink: 0,
     display: 'flex',
-    padding: '0.25rem 0.5rem env(safe-area-inset-bottom)',
+    padding: '0.25rem 0.5rem max(0.25rem, env(safe-area-inset-bottom) - 0.9rem)',
     borderTopWidth: '1px',
     borderTopStyle: 'solid',
     borderTopColor: GRID_COLOR,
@@ -1415,7 +1445,7 @@ const styles = stylex.create({
     overflow: 'hidden',
     font: 'inherit',
     // Below 16px, iOS zooms the page in when a field takes focus.
-    fontSize: { default: null, '@media (pointer: coarse)': '16px' },
+    fontSize: { default: '0.8em', '@media (pointer: coarse)': '16px' },
     lineHeight: 'inherit',
     color: 'inherit',
     backgroundColor: 'transparent',
@@ -1432,6 +1462,7 @@ const styles = stylex.create({
     padding: 0,
     borderWidth: 0,
     font: 'inherit',
+    fontSize: '0.8em',
     textAlign: 'left',
     whiteSpace: 'pre-wrap',
     color: 'inherit',

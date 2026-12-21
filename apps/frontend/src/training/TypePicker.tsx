@@ -1,8 +1,9 @@
+import { SPORTS, type Sport } from '@michaelsmithxyz/training-model';
 import * as stylex from '@stylexjs/stylex';
 import { useRef, useState, type ButtonHTMLAttributes, type KeyboardEvent } from 'react';
 
 import { AnchoredPopover, anchorTo, styles as controls, type Anchor } from './controls.tsx';
-import { isVisibleType, typeColor, type TypeChoices } from './view.ts';
+import { SPORT_NAMES, isVisibleType, typeColor, type TypeChoices } from './view.ts';
 
 type TriggerProps = Omit<
   ButtonHTMLAttributes<HTMLButtonElement>,
@@ -18,6 +19,16 @@ interface TypePickerProps extends TriggerProps {
   xstyle?: stylex.StyleXStyles;
   /** Shows the current type's color beside its name in the button. */
   swatch?: boolean;
+  /** The session's sport. A sport other than run shows in place of the type. */
+  sport?: Sport;
+  /** Lists the other sports after the run types, and is called with the one chosen. */
+  onSportChange?: (sport: Exclude<Sport, 'run'>) => void;
+}
+
+interface Entry {
+  id: string;
+  name: string;
+  color: string | null;
 }
 
 interface OpenList {
@@ -29,6 +40,8 @@ interface OpenList {
 
 const BLANK = '';
 const MIN_WIDTH = 190;
+const SPORT_PREFIX = 'sport:';
+const OTHER_SPORTS = SPORTS.filter((sport): sport is Exclude<Sport, 'run'> => sport !== 'run');
 
 /**
  * A workout type picker that shows each type in its color. Like a native select, the arrow keys or
@@ -36,14 +49,32 @@ const MIN_WIDTH = 190;
  * or pressing Escape returns focus to the button.
  */
 /** Other props go to the button. */
-export function TypePicker({ typeId, choices, onChange, xstyle, swatch = false, ...buttonProps }: TypePickerProps) {
+export function TypePicker({
+  typeId,
+  choices,
+  onChange,
+  xstyle,
+  swatch = false,
+  sport = 'run',
+  onSportChange,
+  ...buttonProps
+}: TypePickerProps) {
   const trigger = useRef<HTMLButtonElement>(null);
   const [list, setList] = useState<OpenList | null>(null);
   const visible = isVisibleType(choices, typeId) ? typeId : null;
   const current = visible === null ? undefined : choices.byId.get(visible);
   // An archived type stays listed while the day still uses it.
-  const options = current && !choices.options.includes(current) ? [...choices.options, current] : choices.options;
-  const selectedId = visible ?? BLANK;
+  const types = current && !choices.options.includes(current) ? [...choices.options, current] : choices.options;
+  const typeEntries = types.map((type): Entry => ({ id: type.id, name: type.name, color: typeColor(type) }));
+  const sportEntries = onSportChange
+    ? OTHER_SPORTS.map((other): Entry => ({ id: SPORT_PREFIX + other, name: SPORT_NAMES[other], color: null }))
+    : [];
+  const options = [...typeEntries, ...sportEntries];
+  const selectedId = sport === 'run' ? (visible ?? BLANK) : SPORT_PREFIX + sport;
+  const shown: Entry | undefined =
+    sport === 'run'
+      ? current && { id: current.id, name: current.name, color: typeColor(current) }
+      : { id: selectedId, name: SPORT_NAMES[sport], color: null };
 
   const open = (focusId: string) => {
     const button = trigger.current;
@@ -57,7 +88,13 @@ export function TypePicker({ typeId, choices, onChange, xstyle, swatch = false, 
   };
   const choose = (id: string) => {
     close();
-    if (id !== selectedId) {
+    const other = OTHER_SPORTS.find((name) => SPORT_PREFIX + name === id);
+    if (id === selectedId) {
+      return;
+    }
+    if (other) {
+      onSportChange?.(other);
+    } else {
       onChange(id === BLANK ? choices.blankId : id);
     }
   };
@@ -96,8 +133,8 @@ export function TypePicker({ typeId, choices, onChange, xstyle, swatch = false, 
           }
         }}
       >
-        {swatch && <Swatch color={current ? typeColor(current) : null} />}
-        <span {...stylex.props(styles.name)}>{current?.name ?? (swatch ? '—' : '')}</span>
+        {swatch && <Swatch color={shown?.color ?? null} />}
+        <span {...stylex.props(styles.name)}>{shown?.name ?? (swatch ? '—' : '')}</span>
       </button>
       {list && (
         <AnchoredPopover
@@ -128,16 +165,12 @@ export function TypePicker({ typeId, choices, onChange, xstyle, swatch = false, 
             }}
           >
             <Option id={BLANK} name="No workout" color={null} list={list} selectedId={selectedId} onChoose={choose} />
-            {options.map((type) => (
-              <Option
-                key={type.id}
-                id={type.id}
-                name={type.name}
-                color={typeColor(type)}
-                list={list}
-                selectedId={selectedId}
-                onChoose={choose}
-              />
+            {typeEntries.map((entry) => (
+              <Option key={entry.id} {...entry} list={list} selectedId={selectedId} onChoose={choose} />
+            ))}
+            {sportEntries.length > 0 && <hr {...stylex.props(styles.separator)} />}
+            {sportEntries.map((entry) => (
+              <Option key={entry.id} {...entry} list={list} selectedId={selectedId} onChoose={choose} />
             ))}
           </div>
         </AnchoredPopover>
@@ -191,6 +224,7 @@ const styles = stylex.create({
     fontVariantCaps: 'all-small-caps',
   },
   blank: { color: '#5f6368' },
+  separator: { height: '1px', margin: '0.3rem 0', borderWidth: 0, backgroundColor: '#e1e3e1' },
   swatch: {
     flexShrink: 0,
     boxSizing: 'border-box',

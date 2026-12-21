@@ -5,8 +5,10 @@ import {
   milesToMeters,
   parseDistance,
   parseDuration,
+  SPORTS,
   type ActionArgs,
   type ActionBody,
+  type Sport,
   type TrainingState,
 } from '@michaelsmithxyz/training-model';
 import * as stylex from '@stylexjs/stylex';
@@ -71,6 +73,9 @@ export function DayInspector({
   const day = useMemo(() => dayViewOn(state, date), [state, date]);
   const selected = day.sessions.find(({ session }) => session.id === sessionId) ?? day.sessions[0] ?? null;
   const [menuAnchor, setMenuAnchor] = useState<Anchor | null>(null);
+  // The session whose actual-result form is open before it has an actual result.
+  const [ranDifferently, setRanDifferently] = useState<string | null>(null);
+  const showActual = selected !== null && (selected.actual !== null || ranDifferently === selected.session.id);
   const runMiles = day.allRunsSkipped ? 0 : (day.miles ?? 0);
   const phone = useIsPhone();
   // An edit in an empty day's form creates a session, whose form replaces it along with the focused field. The
@@ -87,6 +92,17 @@ export function DayInspector({
   const editEmptyDay = (name: string, edit: DayEdit) => {
     refocus.current = phone ? null : name;
     send(dayEditActions(day, edit, choices, newSessionId));
+  };
+  const addSession = () => {
+    const id = newSessionId();
+    send([
+      {
+        name: 'createSession',
+        version: 1,
+        args: { id, date, position: day.nextPosition, planned: { typeId: choices.blankId } },
+      },
+    ]);
+    onSelect(date, id);
   };
 
   return (
@@ -138,14 +154,26 @@ export function DayInspector({
             view={selected}
             choices={choices}
             send={send}
-            onOpenMenu={setMenuAnchor}
+            showActual={showActual}
+            onHideActual={() => setRanDifferently(null)}
           />
         ) : (
           <div {...stylex.props(styles.row)}>
             <TypeField
               typeId={null}
+              sport="run"
               choices={choices}
               onChange={(typeId) => editEmptyDay('Workout', { field: 'typeId', value: typeId })}
+              onSportChange={(sport) => {
+                refocus.current = phone ? null : 'Workout';
+                send([
+                  {
+                    name: 'createSession',
+                    version: 1,
+                    args: { id: newSessionId(), date, position: day.nextPosition, sport },
+                  },
+                ]);
+              }}
             />
             <TextField
               label="Miles"
@@ -162,6 +190,24 @@ export function DayInspector({
           </div>
         )}
 
+        {selected && (
+          <div {...stylex.props(styles.footer)}>
+            <button type="button" {...stylex.props(styles.link, styles.addSession)} onClick={addSession}>
+              <Icon>{icons.add}</Icon>
+              Add another session
+            </button>
+            <button
+              type="button"
+              aria-label="More session actions"
+              title="More session actions"
+              {...stylex.props(controls.iconButton, styles.more)}
+              onClick={(e) => setMenuAnchor(anchorTo(e.currentTarget))}
+            >
+              <Icon>{icons.more}</Icon>
+            </button>
+          </div>
+        )}
+
         <div {...stylex.props(styles.dayNote)}>
           <TextField
             label="Day note"
@@ -171,15 +217,16 @@ export function DayInspector({
           />
         </div>
       </div>
-      {menuAnchor && (
+      {menuAnchor && selected && (
         <SessionMenu
           state={state}
           day={day}
           view={selected}
           anchor={menuAnchor}
-          choices={choices}
           send={send}
-          newSessionId={newSessionId}
+          onRanDifferently={
+            selected.session.sport === 'run' && !showActual ? () => setRanDifferently(selected.session.id) : undefined
+          }
           onOpenInspector={onSelect}
           onClose={() => setMenuAnchor(null)}
         />
@@ -201,13 +248,14 @@ interface SessionFormProps {
   view: SessionView;
   choices: TypeChoices;
   send: (bodies: readonly ActionBody[]) => void;
-  onOpenMenu: (anchor: Anchor) => void;
+  /** Shows the actual result's fields, which a run always shows once it has an actual result. */
+  showActual: boolean;
+  onHideActual: () => void;
 }
 
 /** The selected session's fields. The plan comes first; the actual result opens on request. */
-function SessionForm({ view, choices, send, onOpenMenu }: SessionFormProps) {
+function SessionForm({ view, choices, send, showActual, onHideActual }: SessionFormProps) {
   const { session, planned, actual } = view;
-  const [showActual, setShowActual] = useState(false);
   const isRun = session.sport === 'run';
   const patch = (kind: 'planned' | 'actual', fields: ActionArgs<'patchDetail'>['fields']) =>
     send([{ name: 'patchDetail', version: 1, args: { sessionId: session.id, kind, fields } }]);
@@ -217,15 +265,26 @@ function SessionForm({ view, choices, send, onOpenMenu }: SessionFormProps) {
   const actualMiles = actualMeters === null ? null : roundMiles(actualMeters);
   const actualSeconds = actual?.durationS ?? null;
 
+  const typeField = (
+    <TypeField
+      typeId={planned?.typeId ?? null}
+      sport={session.sport}
+      choices={choices}
+      onChange={(typeId) =>
+        send([
+          ...(isRun ? [] : [{ name: 'patchSession', version: 1, args: { id: session.id, sport: 'run' } } as const]),
+          { name: 'patchDetail', version: 1, args: { sessionId: session.id, kind: 'planned', fields: { typeId } } },
+        ])
+      }
+      onSportChange={(sport) => send([{ name: 'patchSession', version: 1, args: { id: session.id, sport } }])}
+    />
+  );
+
   return (
     <>
       {isRun ? (
         <div {...stylex.props(styles.row)}>
-          <TypeField
-            typeId={planned?.typeId ?? null}
-            choices={choices}
-            onChange={(typeId) => patch('planned', { typeId })}
-          />
+          {typeField}
           <TextField
             label="Miles"
             inputMode="decimal"
@@ -240,7 +299,7 @@ function SessionForm({ view, choices, send, onOpenMenu }: SessionFormProps) {
           />
         </div>
       ) : (
-        <div {...stylex.props(styles.sport)}>{SPORT_NAMES[session.sport]}</div>
+        typeField
       )}
       <TextField
         label="Description"
@@ -255,7 +314,20 @@ function SessionForm({ view, choices, send, onOpenMenu }: SessionFormProps) {
         onCommit={(text) => send([{ name: 'patchSession', version: 1, args: { id: session.id, notes: text } }])}
       />
 
-      {isRun && (actual !== null || showActual) && (
+      {session.skipped && (
+        <div {...stylex.props(styles.skipped)}>
+          <span {...stylex.props(styles.strong)}>Skipped</span>
+          <button
+            type="button"
+            {...stylex.props(styles.link)}
+            onClick={() => send([{ name: 'patchSession', version: 1, args: { id: session.id, skipped: false } }])}
+          >
+            Undo
+          </button>
+        </div>
+      )}
+
+      {isRun && showActual && (
         <div {...stylex.props(styles.actual)}>
           <div {...stylex.props(styles.actualHeader)}>
             <span {...stylex.props(styles.strong)}>Ran differently</span>
@@ -263,7 +335,7 @@ function SessionForm({ view, choices, send, onOpenMenu }: SessionFormProps) {
               type="button"
               {...stylex.props(styles.link)}
               onClick={() => {
-                setShowActual(false);
+                onHideActual();
                 if (actual) {
                   send([{ name: 'deleteDetail', version: 1, args: { sessionId: session.id, kind: 'actual' } }]);
                 }
@@ -306,59 +378,30 @@ function SessionForm({ view, choices, send, onOpenMenu }: SessionFormProps) {
           )}
         </div>
       )}
-
-      <div {...stylex.props(styles.footer)}>
-        <label {...stylex.props(styles.checkbox)}>
-          <input
-            type="checkbox"
-            checked={session.skipped}
-            onChange={(e) =>
-              send([{ name: 'patchSession', version: 1, args: { id: session.id, skipped: e.currentTarget.checked } }])
-            }
-          />
-          Skipped
-        </label>
-        {isRun && actual === null && !showActual && (
-          <button type="button" {...stylex.props(styles.link)} onClick={() => setShowActual(true)}>
-            Ran differently…
-          </button>
-        )}
-        <span {...stylex.props(styles.spacer)} />
-        <button
-          type="button"
-          aria-label="More session actions"
-          title="More session actions"
-          {...stylex.props(controls.iconButton)}
-          onClick={(e) => onOpenMenu(anchorTo(e.currentTarget))}
-        >
-          <Icon>{icons.more}</Icon>
-        </button>
-      </div>
     </>
   );
 }
 
 interface TypeFieldProps {
   typeId: string | null;
+  sport: Sport;
   choices: TypeChoices;
+  /** Called with a run type; the caller makes the session a run if it isn't one. */
   onChange: (typeId: string | null) => void;
+  onSportChange: (sport: OtherSport) => void;
 }
 
-function TypeField({ typeId, choices, onChange }: TypeFieldProps) {
+type OtherSport = Exclude<Sport, 'run'>;
+
+/** The session's workout: a run type, or another sport. */
+function TypeField(props: TypeFieldProps) {
   if (useIsPhone()) {
-    return <TypeChips typeId={typeId} choices={choices} onChange={onChange} />;
+    return <TypeChips {...props} />;
   }
   return (
     <div {...stylex.props(controls.field, styles.grow)}>
       <span aria-hidden="true">Workout</span>
-      <TypePicker
-        typeId={typeId}
-        choices={choices}
-        swatch
-        xstyle={TYPE_BUTTON}
-        aria-label="Workout"
-        onChange={onChange}
-      />
+      <TypePicker {...props} swatch xstyle={TYPE_BUTTON} aria-label="Workout" />
     </div>
   );
 }
@@ -367,8 +410,8 @@ function TypeField({ typeId, choices, onChange }: TypeFieldProps) {
  * The workout types as two rows of colored buttons that scroll sideways, which a phone shows in place of a
  * dropdown. Opens scrolled to the selected type.
  */
-function TypeChips({ typeId, choices, onChange }: TypeFieldProps) {
-  const selected = isVisibleType(choices, typeId) ? typeId : null;
+function TypeChips({ typeId, sport, choices, onChange, onSportChange }: TypeFieldProps) {
+  const selected = sport === 'run' ? (isVisibleType(choices, typeId) ? typeId : null) : sport;
   const scroller = useRef<HTMLDivElement>(null);
   useLayoutEffect(() => {
     const container = scroller.current;
@@ -378,9 +421,10 @@ function TypeChips({ typeId, choices, onChange }: TypeFieldProps) {
     }
   }, []);
   const blankName = (choices.blankId === null ? undefined : choices.byId.get(choices.blankId)?.name) ?? 'None';
-  const chips = [
+  const chips: { id: string | null; name: string; color: string | null; sport?: OtherSport }[] = [
     { id: null, name: blankName, color: null },
     ...choices.options.map((type) => ({ id: type.id, name: type.name, color: typeColor(type) })),
+    ...OTHER_SPORTS.map((other) => ({ id: other, name: SPORT_NAMES[other], color: null, sport: other })),
   ];
   return (
     // A fieldset would bring its own legend layout into the chip row.
@@ -395,11 +439,17 @@ function TypeChips({ typeId, choices, onChange }: TypeFieldProps) {
             aria-pressed={chip.id === selected}
             {...stylex.props(
               styles.chip,
+              chip.sport && styles.sportChip,
               chip.color !== null && dynamic.chip(chip.color),
               chip.id === selected && styles.selectedChip,
             )}
             onClick={() => {
-              if (chip.id !== selected) {
+              if (chip.id === selected) {
+                return;
+              }
+              if (chip.sport) {
+                onSportChange(chip.sport);
+              } else {
                 onChange(chip.id ?? choices.blankId);
               }
             }}
@@ -412,18 +462,21 @@ function TypeChips({ typeId, choices, onChange }: TypeFieldProps) {
   );
 }
 
+const OTHER_SPORTS = SPORTS.filter((sport): sport is OtherSport => sport !== 'run');
+
 const styles = stylex.create({
   header: { position: 'sticky', top: 0, zIndex: 1, backgroundColor: '#fff' },
   heading: { flexGrow: 1, minWidth: 0, display: 'flex', alignItems: 'baseline', gap: '0.5rem' },
   done: {
     minHeight: '2.75rem',
-    padding: '0 1rem',
+    padding: '0 0.6rem',
     borderWidth: 0,
-    borderRadius: '999px',
     font: 'inherit',
+    fontSize: '15px',
     fontWeight: 600,
-    color: '#fff',
-    backgroundColor: '#1a73e8',
+    color: '#0b57d0',
+    backgroundColor: 'transparent',
+    WebkitTapHighlightColor: 'transparent',
   },
   chipField: { gridColumn: '1 / -1' },
   chips: {
@@ -436,9 +489,10 @@ const styles = stylex.create({
     gap: '0.4rem',
     overflowX: 'auto',
     scrollbarWidth: 'none',
-    // Lets the chips scroll to the sheet's edges rather than stopping at its padding.
-    marginInline: '-1rem',
-    paddingInline: '1rem',
+    // Lets the chips scroll to the sheet's edges rather than stopping at its padding, and leaves room for
+    // the selected chip's outer border, which the scroll box would otherwise clip.
+    margin: '-1px -1rem',
+    padding: '1px 1rem',
     scrollPaddingInline: '1rem',
   },
   chip: {
@@ -454,7 +508,8 @@ const styles = stylex.create({
     color: '#1f1f1f',
     backgroundColor: '#f1f3f4',
   },
-  selectedChip: { outline: '2px solid #1f1f1f', outlineOffset: '-1px' },
+  sportChip: { borderStyle: 'dashed', borderColor: '#9aa0a6', backgroundColor: '#fff' },
+  selectedChip: { borderColor: '#1a73e8', borderStyle: 'solid', boxShadow: '0 0 0 1px #1a73e8' },
   subtitle: { overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', fontSize: '12px', color: '#5f6368' },
   body: {
     display: 'flex',
@@ -481,7 +536,6 @@ const styles = stylex.create({
   row: { display: 'grid', gridTemplateColumns: 'minmax(0, 1.4fr) minmax(0, 1fr)', gap: '0.5rem' },
   grow: { minWidth: 0 },
   typeButton: { display: 'flex', alignItems: 'center', gap: '0.45rem', textAlign: 'left', cursor: 'pointer' },
-  sport: { fontVariantCaps: 'all-small-caps', fontSize: '16px', color: '#3c4043' },
   actual: {
     display: 'flex',
     flexDirection: 'column',
@@ -494,8 +548,16 @@ const styles = stylex.create({
   actualHeader: { display: 'flex', alignItems: 'baseline', justifyContent: 'space-between' },
   strong: { fontWeight: 600 },
   deviation: { fontSize: '13px', color: '#b06000' },
-  footer: { display: 'flex', alignItems: 'center', gap: '0.9rem' },
-  checkbox: { display: 'flex', alignItems: 'center', gap: '0.4rem', minHeight: '2rem' },
+  footer: { display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '0.9rem' },
+  skipped: {
+    display: 'flex',
+    alignItems: 'baseline',
+    justifyContent: 'space-between',
+    padding: '0.3rem 0.75rem',
+    borderRadius: '6px',
+    color: '#5f6368',
+    backgroundColor: '#f1f3f4',
+  },
   link: {
     padding: '0.4rem 0',
     borderWidth: 0,
@@ -505,7 +567,18 @@ const styles = stylex.create({
     backgroundColor: 'transparent',
     cursor: 'pointer',
   },
-  spacer: { flexGrow: 1 },
+  // The link and the More button match the icon button's height and center their glyphs, so the two line
+  // up; the negative margins line the glyphs up with the fields' edges above.
+  addSession: {
+    display: 'flex',
+    alignItems: 'center',
+    gap: '0.3rem',
+    minHeight: { default: '2rem', '@media (pointer: coarse)': '2.75rem' },
+    marginLeft: '-0.2rem',
+    padding: 0,
+    lineHeight: 1,
+  },
+  more: { marginRight: { default: '-0.7rem', '@media (pointer: coarse)': '-1.05rem' } },
   dayNote: {
     paddingTop: '0.75rem',
     borderTopWidth: '1px',

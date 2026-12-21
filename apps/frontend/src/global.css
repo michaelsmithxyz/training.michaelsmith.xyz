@@ -1,3 +1,6 @@
+html,
 body {
   margin: 0;
+  /* iOS colors the status bar area with this when no fixed bar covers the top of the screen. */
+  background-color: #f8f9fa;
 }
